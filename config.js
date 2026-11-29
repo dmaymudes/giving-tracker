@@ -13,6 +13,8 @@ window.GT_CONFIG = {
     "Fidelity": ["Online grant"],
     "Cape Cod Foundation": ["Online grant"]
   },
+  // Vehicles a gift can be moved between on the Execute screen at payment time
+  switchable: ["Foundation", "DAF"],
   // Extra methods offered only when recording a payment already made (for overhead such as the IRS)
   paymentExtras: { "Foundation": ["EFTPS", "Other"] },
   tiers: [20000, 15000, 10000, 7500, 5000, 2500, 1000, 0]

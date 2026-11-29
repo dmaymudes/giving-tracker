@@ -291,11 +291,13 @@ function viewExecute() {
     const rows = todo.filter(g => g.vehicle === v).sort((a, b) => a.org.localeCompare(b.org));
     if (!rows.length) return;
     const one = methodsFor(v).length === 1; // a vehicle with a single way of paying needs no Method column
+    const sw = (CFG.switchable || []).includes(v); // these vehicles can hand a gift to one another at payment time
     h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}${one ? ", paid by " + esc(methodsFor(v)[0].toLowerCase()) : ""}</small></h2>
-      <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th>${one ? "" : "<th>Method</th>"}<th>Reference</th><th>Date sent</th><th></th><th></th></tr>`;
+      <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th>${sw ? "<th>Pay from</th>" : ""}${one ? "" : "<th>Method</th>"}<th>Reference</th><th>Date sent</th><th></th><th></th></tr>`;
     rows.forEach(g => {
       const lp = lastPaid(g);
       h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr"${lp ? ` data-tip="${esc(money(lp.amount) + " from " + lp.vehicle + (lp.date ? ", sent " + lp.date : " in " + lp.year))}"` : ""}>${lp ? (!one && lp.method ? `<span class="lastm">${esc(lp.method)}</span>${lp.ref ? " " + esc(lp.ref) : ""} · ` : "") + lp.year + (lp.vehicle !== g.vehicle ? " · " + esc(lp.vehicle) : "") : "first gift"}</td>
+        ${sw ? `<td><select data-a="payfrom" title="Move this gift to another vehicle">${CFG.switchable.map(x => `<option${x === g.vehicle ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></td>` : ""}
         ${one ? "" : `<td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>`}
         <td><input class="ref" data-x="ref" value="${esc(g.ref)}" placeholder="${methodsFor(g.vehicle).includes("Check") ? "check no." : "confirmation"}"></td><td><input type="date" data-x="date" value="${esc(g.date || today())}"></td>
         <td><button data-a="sent" class="ok">Mark sent</button></td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen</button></td></tr>`;
@@ -611,6 +613,10 @@ document.addEventListener("change", e => {
   const g = t.dataset.a && giftOf(t); if (!g) return;
   if (t.dataset.a === "proposed") act(() => saveGifts([{ gift: g, fields: { proposed: num(t.value) } }]));
   if (t.dataset.a === "vehicle") act(() => saveGifts([{ gift: g, fields: { vehicle: t.value } }]));
+  if (t.dataset.a === "payfrom") {
+    if (g.pledge && !confirm("This gift is part of a pledge (" + g.pledge + "). Moving it from " + g.vehicle + " to " + t.value + " changes which vehicle the pledge is counted under. Move it?")) { t.value = g.vehicle; return; }
+    return act(() => saveGifts([{ gift: g, fields: { vehicle: t.value, method: null } }]));
+  }
   if (t.dataset.a === "notes") act(() => saveGifts([{ gift: g, fields: { notes: t.value.trim() } }]));
 });
 window.addEventListener("hashchange", render);
