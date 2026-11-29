@@ -215,6 +215,9 @@ const pledgeTag = g => (g.pledge ? ` <span class="tag pledge" title="${esc("Pled
 const openPledges = () => S.gifts.filter(g => g.pledge && (isProp(g) || g.decision === "Approved") && !isSent(g));
 const shownYears = ys => ys.filter(y => y <= Math.max(new Date().getFullYear(), S.year)); // future years appear only once selected
 const optList = (name, cur) => (S.lists[name] || []).map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
+// the most recent gift already sent to the same organization, preferring one from the same vehicle: how it was paid last time
+const lastPaid = g => { const c = S.gifts.filter(x => x.org === g.org && x.id !== g.id && x.decision === "Approved" && isSent(x)).sort((a, b) => b.year - a.year || String(b.date).localeCompare(String(a.date)));
+  return c.find(x => x.vehicle === g.vehicle && x.method) || c.find(x => x.vehicle === g.vehicle) || c[0] || null; };
 const orgLink = n => `<a class="orglink" data-org="${esc(n)}">${esc(n)}</a>`;
 const orgNote = n => ((S.orgs[n] || {})["Notes"] ? `<div class="onote" title="Note about the organization; edit it on the organization's page">${esc(S.orgs[n]["Notes"])}</div>` : "");
 
@@ -288,10 +291,10 @@ function viewExecute() {
     const rows = todo.filter(g => g.vehicle === v).sort((a, b) => a.org.localeCompare(b.org));
     if (!rows.length) return;
     h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}</small></h2>
-      <table><tr><th>Organization</th><th class="n">Amount</th><th>Address</th><th>Method</th><th>Reference</th><th>Date sent</th><th></th></tr>`;
+      <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th><th>Method</th><th>Reference</th><th>Date sent</th><th></th></tr>`;
     rows.forEach(g => {
-      const o = S.orgs[g.org] || {}, addr = [o["Address line 1"], o["Address line 2"], [o["City"], o["State"], o["ZIP"]].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-      h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr">${esc(addr)}${o["EIN"] ? " · EIN " + esc(o["EIN"]) : ""}</td>
+      const lp = lastPaid(g);
+      h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr"${lp ? ` data-tip="${esc(money(lp.amount) + " from " + lp.vehicle + (lp.date ? ", sent " + lp.date : " in " + lp.year))}"` : ""}>${lp ? `<span class="${lp.method ? "lastm" : ""}">${esc(lp.method || "method not recorded")}</span>${lp.ref ? " " + esc(lp.ref) : ""} · ${lp.year}${lp.vehicle !== g.vehicle ? " · " + esc(lp.vehicle) : ""}` : "first gift"}</td>
         <td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>
         <td><input class="ref" data-x="ref" value="${esc(g.ref)}" placeholder="${methodsFor(g.vehicle).includes("Check") ? "check no." : "confirmation"}"></td><td><input type="date" data-x="date" value="${esc(g.date || today())}"></td>
         <td><button data-a="sent" class="ok">Mark sent</button></td></tr>`;
@@ -480,6 +483,10 @@ function viewOrg(name) {
   const o = S.orgs[name] || {}, rows = S.gifts.filter(g => g.org === name).sort((a, b) => b.year - a.year || b.date.localeCompare(a.date));
   let h = `<div class="bar"><button onclick="history.back()">Back</button></div><div class="card"><h2>${esc(name)} <small>${esc([o["Location"], o["Category"], o["Directed by"] && "directed by " + o["Directed by"], o["Org type"], o["Status"] && o["Status"] !== "Active" && o["Status"].toLowerCase()].filter(Boolean).join(" · "))}</small></h2>
     <div class="bar" style="padding:10px 12px;margin:0"><label style="flex:1;display:flex;gap:8px;align-items:center">Note about this organization <input id="orgnote" class="note" style="flex:1;max-width:none" data-orgname="${esc(name)}" value="${esc(o["Notes"] || "")}" placeholder="Anything worth remembering from year to year"></label></div>
+    <div class="orgform" data-orgname="${esc(name)}">
+      ${[["Location", "Location"], ["Category", "Category"], ["Directed by", "Directed by"], ["Org type", "Org type"]].map(([hd, list]) => `<label>${hd}<select data-of="${hd}"><option value=""></option>${optList(list, o[hd])}${o[hd] && !(S.lists[list] || []).includes(o[hd]) ? `<option selected>${esc(o[hd])}</option>` : ""}</select></label>`).join("")}
+      ${[["EIN", 12], ["Address line 1", 28], ["Address line 2", 16], ["City", 16], ["State", 4], ["ZIP", 8], ["Country", 6]].map(([hd, size]) => `<label>${hd}<input data-of="${hd}" size="${size}" value="${esc(o[hd] == null ? "" : o[hd])}"></label>`).join("")}
+    </div>
     <table><tr><th>Year</th><th>Decision</th><th class="n">Proposed</th><th class="n">Amount</th><th>Vehicle</th><th>Payment</th><th>Method</th><th>Reference</th><th>Date sent</th><th>Notes</th></tr>`;
   rows.forEach(g => (h += `<tr><td>${g.year}${pledgeTag(g)}</td><td><span class="tag ${esc(g.decision)}">${esc(g.decision)}</span></td><td class="n">${money(g.proposed)}</td><td class="n">${money(g.amount)}</td><td>${esc(g.vehicle)}</td><td>${esc(g.pay)}</td><td>${esc(g.method)}</td><td>${esc(g.ref)}</td><td>${esc(g.date)}</td><td>${esc(g.notes)}</td></tr>`));
   return h + `<tr class="tot"><td>Total given</td><td></td><td></td><td class="n">${money(rows.filter(g => g.decision === "Approved").reduce((s, g) => s + g.amount, 0))}</td><td colspan="6"></td></tr></table></div>`;
@@ -594,6 +601,9 @@ document.addEventListener("change", e => {
   if (t.id === "chartprop") { S.chartProposed = t.checked; return render(); }
   if (t.dataset.f) { S.filters[t.dataset.f] = t.value; return render(); }
   if (t.id === "orgnote") return act(() => saveOrgNote(t.dataset.orgname, t.value.trim()));
+  if (t.dataset.of) { const name = t.closest(".orgform").dataset.orgname, hd = t.dataset.of, val = t.value.trim();
+    return act(async () => { await saveOrgField(name, hd, val);
+      const key = { "Location": "loc", "Category": "cat", "Directed by": "who" }[hd]; if (key) S.gifts.forEach(g => { if (g.org === name) g[key] = val; }); }); }
   const g = t.dataset.a && giftOf(t); if (!g) return;
   if (t.dataset.a === "proposed") act(() => saveGifts([{ gift: g, fields: { proposed: num(t.value) } }]));
   if (t.dataset.a === "vehicle") act(() => saveGifts([{ gift: g, fields: { vehicle: t.value } }]));
