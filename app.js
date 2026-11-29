@@ -295,10 +295,10 @@ function viewExecute() {
       <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th>${one ? "" : "<th>Method</th>"}<th>Reference</th><th>Date sent</th><th></th><th></th></tr>`;
     rows.forEach(g => {
       const lp = lastPaid(g);
-      h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr"${lp ? ` data-tip="${esc(money(lp.amount) + " from " + lp.vehicle + (lp.date ? ", sent " + lp.date : " in " + lp.year))}"` : ""}>${lp ? `<span class="${lp.method ? "lastm" : ""}">${esc(lp.method || "method not recorded")}</span>${lp.ref ? " " + esc(lp.ref) : ""} · ${lp.year}${lp.vehicle !== g.vehicle ? " · " + esc(lp.vehicle) : ""}` : "first gift"}</td>
+      h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr"${lp ? ` data-tip="${esc(money(lp.amount) + " from " + lp.vehicle + (lp.date ? ", sent " + lp.date : " in " + lp.year))}"` : ""}>${lp ? (!one && lp.method ? `<span class="lastm">${esc(lp.method)}</span>${lp.ref ? " " + esc(lp.ref) : ""} · ` : "") + lp.year + (lp.vehicle !== g.vehicle ? " · " + esc(lp.vehicle) : "") : "first gift"}</td>
         ${one ? "" : `<td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>`}
         <td><input class="ref" data-x="ref" value="${esc(g.ref)}" placeholder="${methodsFor(g.vehicle).includes("Check") ? "check no." : "confirmation"}"></td><td><input type="date" data-x="date" value="${esc(g.date || today())}"></td>
-        <td><button data-a="sent" class="ok">Mark sent</button></td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen decision</button></td></tr>`;
+        <td><button data-a="sent" class="ok">Mark sent</button></td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen</button></td></tr>`;
     });
     h += `</table></div>`;
   });
