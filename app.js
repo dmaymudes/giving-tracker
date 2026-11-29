@@ -227,7 +227,7 @@ function budgetCallout(k) {
 /* ---------- views ---------- */
 function viewDecide() {
   const all = yearGifts().filter(passes).filter(g => g.loc !== "Overhead");
-  const rows = all.filter(g => S.showAll || g.decision === "Proposed").sort((a, b) => a.loc.localeCompare(b.loc) || b.proposed - a.proposed || a.org.localeCompare(b.org));
+  const rows = all.filter(g => g.decision === "Proposed" || (S.showAll && g.decision !== "Deferred")).sort((a, b) => a.loc.localeCompare(b.loc) || b.proposed - a.proposed || a.org.localeCompare(b.org));
   const open = all.filter(g => g.decision === "Proposed");
   const sum = a => a.reduce((s, g) => s + pipeline(g), 0);
   let h = filterBar(`<label><input type="checkbox" id="showall"${S.showAll ? " checked" : ""}> Show decided too</label>
@@ -252,6 +252,15 @@ function viewDecide() {
     <input id="neworg" list="orglist" placeholder="Organization" size="36"><datalist id="orglist">${S.orgList.map(o => `<option value="${esc(o)}">`).join("")}</datalist>
     <input id="newamt" class="amt" placeholder="Amount" inputmode="decimal"><select id="newveh">${vehOpts("")}</select><button id="addgift" class="primary">Add as proposed</button>
     <small style="color:var(--mute)">New organizations are added on the Organizations tab of the sheet first.</small></div></div>`;
+  // deferred gifts get their own list so they are not lost; they do not count toward the plan until reopened
+  const defd = all.filter(g => g.decision === "Deferred").sort((a, b) => a.loc.localeCompare(b.loc) || a.org.localeCompare(b.org));
+  h += `<div class="card"><h2>Deferred for ${S.year} <small>${defd.length} set aside${defd.length ? ", " + money(defd.reduce((t, g) => t + g.proposed, 0)) + " if all were reopened" : ""}; not counted in the plan</small></h2>`;
+  if (defd.length) {
+    h += `<table><tr><th>Organization</th><th>Location</th><th>Directed by</th><th class="n">${S.year - 1} total</th><th class="n">Proposed</th><th>Vehicle</th><th></th><th>Note on this gift</th></tr>` +
+      defd.map(g => `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${orgNote(g.org)}</td><td>${esc(g.loc)}</td><td>${esc(g.who)}</td><td class="n">${money(lastYearTotal(g.org))}</td><td class="n">${money(g.proposed)}</td><td>${esc(g.vehicle)}</td>
+        <td><button data-a="reopen">Reopen</button> <button data-a="decline" class="bad">Decline</button></td><td><input class="note" data-a="notes" value="${esc(g.notes)}" placeholder="Add a note"></td></tr>`).join("") + `</table>`;
+  } else h += `<div class="empty">Nothing is deferred${S.filters.loc || S.filters.veh || S.filters.who || S.filters.q ? " with these filters" : ""}.</div>`;
+  h += `</div>`;
   // organizations being considered: not tied to a year, not counted anywhere until a gift is proposed
   const f = S.filters, cons = S.orgList.filter(n => S.orgs[n]["Status"] === "Considering" && (!f.loc || S.orgs[n]["Location"] === f.loc) && (!f.who || S.orgs[n]["Directed by"] === f.who) && (!f.q || n.toLowerCase().includes(f.q.toLowerCase())));
   h += `<div class="card"><h2>Organizations to evaluate <small>${cons.length} being considered; they stay here until you propose a gift or remove them</small></h2>`;
