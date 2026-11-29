@@ -345,9 +345,12 @@ function viewBudget() {
   const oh = gs.filter(g => g.loc === "Overhead" && g.decision === "Approved").reduce((s, g) => s + g.amount, 0);
   const note = `<div class="bar"><span>Seattle organizations receiving $2,500 or less: <b class="${tSmall != null && smallSea > tSmall ? "over" : "fine"}">${smallSea}</b>${tSmall != null ? " (soft cap " + tSmall + ")" : ""}</span><span>Overhead paid: <b>${money(oh)}</b></span><span style="color:var(--mute)">Targets are soft and are edited on the Config tab of the sheet.</span></div>`;
   const vb = Object.keys(S.vbudget || {}).map(budgetCallout).join("");
+  return note + vb + table("By location", S.lists["Location"] || [], "loc", true) + `<div class="grid2">` + table("By vehicle", S.lists["Vehicle"] || [], "vehicle", false, S.vbudget) + table("By who directs", S.lists["Directed by"] || [], "who") + `</div>` + pyr;
+}
+function viewPledges() {
   const op = openPledges().sort((x, y) => x.org.localeCompare(y.org) || x.year - y.year), pv = g => (g.decision === "Approved" ? g.amount : g.proposed);
   const opTot = op.reduce((t, g) => t + pv(g), 0), opFdn = op.filter(g => g.vehicle === "Foundation").reduce((t, g) => t + pv(g), 0);
-  let pl = `<div class="card"><h2>Pledges <small>commitments made for this and future years, until they are paid; shown for all years</small></h2>`;
+  let pl = `<div class="card"><h2>Pledges <small>commitments for this and future years that have not been paid yet; all years, whatever year is selected</small></h2>`;
   if (op.length) {
     pl += `<table><tr><th>Organization</th><th>Pledge</th><th class="n">Year</th><th class="n">Amount</th><th>Vehicle</th><th>Status</th><th>Note</th></tr>` +
       op.map(g => `<tr><td class="org">${orgLink(g.org)}</td><td>${esc(g.pledge)}</td><td class="n">${g.year}</td><td class="n">${money(pv(g))}</td><td>${esc(g.vehicle)}</td><td>${g.decision === "Approved" ? "Confirmed for the year, not yet sent" : "To be confirmed in " + g.year}</td><td class="addr">${esc(g.notes)}</td></tr>`).join("") +
@@ -356,7 +359,12 @@ function viewBudget() {
   pl += `<div class="bar" style="padding:12px;margin:0;border-top:1px solid var(--line)"><b>Record a pledge</b><input id="plorg" list="plorglist" placeholder="Organization" size="28"><datalist id="plorglist">${S.orgList.map(o => `<option value="${esc(o)}">`).join("")}</datalist>
     <select id="plveh">${vehOpts("Foundation")}</select><label>First year <input id="plyear" class="amt" style="width:70px" value="${Math.max(S.year, new Date().getFullYear()) + 1}" inputmode="numeric"></label>
     <input id="plamts" placeholder="Amount for each year, e.g. 7500, 5000, 5000" size="34"><input id="plnote" class="note" placeholder="How and when it was agreed"><button id="addpledge" class="primary">Record pledge</button></div></div>`;
-  return note + vb + pl + table("By location", S.lists["Location"] || [], "loc", true) + `<div class="grid2">` + table("By vehicle", S.lists["Vehicle"] || [], "vehicle", false, S.vbudget) + table("By who directs", S.lists["Directed by"] || [], "who") + `</div>` + pyr;
+  const paid = S.gifts.filter(g => g.pledge && isSent(g)).sort((x, y) => y.year - x.year || x.org.localeCompare(y.org));
+  let done = `<div class="card"><h2>Pledged gifts already paid <small>${paid.length ? paid.length + (paid.length === 1 ? " gift, " : " gifts, ") + money(paid.reduce((t, g) => t + g.amount, 0)) : "none yet"}</small></h2>`;
+  done += paid.length ? `<table><tr><th>Organization</th><th>Pledge</th><th class="n">Year</th><th class="n">Amount</th><th>Vehicle</th><th>Date sent</th></tr>` +
+    paid.map(g => `<tr><td class="org">${orgLink(g.org)}</td><td>${esc(g.pledge)}</td><td class="n">${g.year}</td><td class="n">${money(g.amount)}</td><td>${esc(g.vehicle)}</td><td>${esc(g.date)}</td></tr>`).join("") + `</table></div>`
+    : `<div class="empty">No pledged gift has been paid yet.</div></div>`;
+  return pl + done;
 }
 function viewHistory() {
   const years = shownYears([...new Set(S.gifts.map(g => g.year))].sort()), by = {}, inc = S.histProposed;
@@ -419,6 +427,8 @@ function viewCharts() {
   // change against last year, per organization
   const cur = {}, prev = {};
   live.forEach(g => (cur[g.org] = (cur[g.org] || 0) + pipeline(g)));
+  const defd = incP ? YG.filter(g => g.loc !== "Overhead" && g.decision === "Deferred" && g.proposed > 0) : [];
+  defd.forEach(g => (cur[g.org] = (cur[g.org] || 0) + g.proposed));
   G.filter(g => g.year === S.year - 1 && g.decision === "Approved" && g.loc !== "Overhead").forEach(g => (prev[g.org] = (prev[g.org] || 0) + g.amount));
   const ch = [...new Set(Object.keys(cur).concat(Object.keys(prev)))].map(o => ({ o, c: cur[o] || 0, p: prev[o] || 0, d: (cur[o] || 0) - (prev[o] || 0) })).filter(x => x.c || x.p);
   const kind = x => (!x.p ? "New" : !x.c ? "Dropped" : x.d > 0 ? "Increased" : x.d < 0 ? "Decreased" : "Unchanged");
@@ -457,7 +467,7 @@ function viewCharts() {
   const months = `<div class="cols">${sentM.map((v, i) => `<div class="col"${tip(`${MN[i]} ${S.year}: ${money(v)} in ${cntM[i]} gifts`)}><b>${v ? "$" + Math.round(v / 1000) + "K" : ""}</b><i style="height:${(100 * v / mmax).toFixed(1)}%"></i><span>${MN[i]}</span></div>`).join("")}</div>`;
   return filterBar(`<label><input type="checkbox" id="chartprop"${incP ? " checked" : ""}> Include proposed gifts</label>`) + `<div class="bar"><span>${S.year}: <b>${money(total)}</b> ${incP ? "approved or proposed" : "approved"} across ${live.length} gifts, excluding overhead${incP && totalP ? ` (${money(total - totalP)} approved, ${money(totalP)} proposed)` : ""}${filtered ? ", for the filters chosen. The overall target line is hidden while a filter is on" : ""}.</span>${incP ? `<span class="lg-note"><i class="sw"></i>solid = approved <i class="sw p"></i>lighter = proposed</span>` : ""}</div>
     <div class="grid2">${breakdown("By category", "cat")}${breakdown("By location", "loc")}${breakdown("By vehicle", "vehicle")}${breakdown("By who directs", "who")}</div>
-    <div class="card"><h2>Changes against ${S.year - 1} <small>by organization${incP ? ", approved + proposed" : ", approved only"}</small></h2>${changes}</div>
+    <div class="card"><h2>Changes against ${S.year - 1} <small>by organization${incP ? ", approved + proposed" : ", approved only"}${defd.length ? `; ${defd.length} deferred ${defd.length === 1 ? "gift" : "gifts"} (${money(defd.reduce((t, g) => t + g.proposed, 0))}) ${defd.length === 1 ? "is" : "are"} counted at the proposed amount` : ""}</small></h2>${changes}</div>
     <div class="card"><h2>Progress through ${S.year} <small>cumulative dollars sent, by date sent</small></h2>${progress}</div>
     <div class="card"><h2>Giving by year and location <small>${incP ? `approved gifts; years marked "plan" also count proposals` : "approved gifts only"}</small></h2>${stacked(locs, "loc", "Giving by year and location")}</div>
     <div class="card"><h2>Giving by year and category <small>the seven largest categories, with the rest as Other</small></h2>${stacked(cats, "cat", "Giving by year and category")}</div>
@@ -484,7 +494,7 @@ function render() {
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === view));
   const m = $("#main");
   if (view === "#org") m.innerHTML = viewOrg(decodeURIComponent(hash.slice(5)));
-  else m.innerHTML = ({ "#decide": viewDecide, "#execute": viewExecute, "#budget": viewBudget, "#charts": viewCharts, "#history": viewHistory }[view] || viewDecide)();
+  else m.innerHTML = ({ "#decide": viewDecide, "#execute": viewExecute, "#budget": viewBudget, "#charts": viewCharts, "#pledges": viewPledges, "#history": viewHistory }[view] || viewDecide)();
   applySorts();
 }
 /* ---------- click a column header to sort; the choice is kept per screen and table ---------- */
