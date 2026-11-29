@@ -77,3 +77,4 @@ input.note{width:100%;min-width:200px;max-width:360px}.onote{font-size:12px;colo
 .lg-note{color:var(--mute);font-size:12px}.lg-note i.sw{display:inline-block;width:18px;height:10px;background:#2a78d6;border-radius:2px;margin:0 5px 0 10px;vertical-align:-1px}.lg-note i.sw.p{opacity:.4}
 .tag.pledge{background:#e8eefb;color:#1f3864;font-size:11px;margin-left:4px}
 .orgform{display:flex;flex-wrap:wrap;gap:10px 14px;padding:4px 12px 12px;border-bottom:1px solid var(--line)}.orgform label{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:2px}.lastm{color:var(--ink);font-weight:600}
+button.danger{color:#fff;background:var(--bad);border-color:var(--bad)}

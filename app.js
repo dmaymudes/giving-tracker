@@ -290,14 +290,15 @@ function viewExecute() {
   (S.lists["Vehicle"] || []).concat([""]).forEach(v => {
     const rows = todo.filter(g => g.vehicle === v).sort((a, b) => a.org.localeCompare(b.org));
     if (!rows.length) return;
-    h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}</small></h2>
-      <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th><th>Method</th><th>Reference</th><th>Date sent</th><th></th></tr>`;
+    const one = methodsFor(v).length === 1; // a vehicle with a single way of paying needs no Method column
+    h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}${one ? ", paid by " + esc(methodsFor(v)[0].toLowerCase()) : ""}</small></h2>
+      <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th>${one ? "" : "<th>Method</th>"}<th>Reference</th><th>Date sent</th><th></th><th></th></tr>`;
     rows.forEach(g => {
       const lp = lastPaid(g);
       h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr"${lp ? ` data-tip="${esc(money(lp.amount) + " from " + lp.vehicle + (lp.date ? ", sent " + lp.date : " in " + lp.year))}"` : ""}>${lp ? `<span class="${lp.method ? "lastm" : ""}">${esc(lp.method || "method not recorded")}</span>${lp.ref ? " " + esc(lp.ref) : ""} · ${lp.year}${lp.vehicle !== g.vehicle ? " · " + esc(lp.vehicle) : ""}` : "first gift"}</td>
-        <td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>
+        ${one ? "" : `<td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>`}
         <td><input class="ref" data-x="ref" value="${esc(g.ref)}" placeholder="${methodsFor(g.vehicle).includes("Check") ? "check no." : "confirmation"}"></td><td><input type="date" data-x="date" value="${esc(g.date || today())}"></td>
-        <td><button data-a="sent" class="ok">Mark sent</button></td></tr>`;
+        <td><button data-a="sent" class="ok">Mark sent</button></td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen decision</button></td></tr>`;
     });
     h += `</table></div>`;
   });
@@ -585,10 +586,13 @@ document.addEventListener("click", e => {
   }
   const a = t.dataset.a, g = a && giftOf(t); if (!g) return;
   const tr = t.closest("tr"), x = k => { const el = $(`[data-x="${k}"]`, tr); return el ? el.value : ""; };
+  const payMethod = x("method") || (methodsFor(g.vehicle).length === 1 ? methodsFor(g.vehicle)[0] : "");
   const F = { approve: { decision: "Approved", amount: g.proposed, pay: "To send" }, defer: { decision: "Deferred" }, decline: { decision: "Declined" },
-    reopen: { decision: "Proposed", amount: null, pay: null, proposed: g.proposed || g.amount }, sent: { pay: "Sent", method: x("method"), ref: x("ref"), date: x("date") }, confirm: { pay: "Confirmed" }, unsend: { pay: "To send" } }[a];
+    reopen: { decision: "Proposed", amount: null, pay: null, proposed: g.proposed || g.amount }, sent: { pay: "Sent", method: payMethod, ref: x("ref"), date: x("date") },
+    undecide: { decision: "Proposed", proposed: g.amount || g.proposed, amount: null, pay: null }, confirm: { pay: "Confirmed" }, unsend: { pay: "To send" } }[a];
   if ((a === "decline" || a === "defer") && g.pledge && !confirm("This gift is part of a pledge (" + g.pledge + "). " + (a === "decline" ? "Decline" : "Defer") + " it anyway?")) return;
-  if (a === "sent" && !x("method")) return say("Choose how this was paid before marking it sent.", true);
+  if (a === "sent" && !payMethod) return say("Choose how this was paid before marking it sent.", true);
+  if (a === "undecide" && !confirm("Are you sure? " + g.org + " (" + money(g.amount) + ") will go back to the Decide screen as a proposal and leave this list.")) return;
   if (a === "reopen" && isSent(g)) return say("This gift is already marked sent. Change it in the sheet if that is wrong.", true);
   if (F) act(() => saveGifts([{ gift: g, fields: F }]));
 });
