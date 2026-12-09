@@ -647,7 +647,7 @@ function demoTables() { return window.GT_DEMO_TABLES || window.GT_DEMO.tables();
 function demoBar() {
   if (!DEMO || $("#demobar")) return;
   const d = document.createElement("div"); d.id = "demobar";
-  d.innerHTML = `<span><b>Demo.</b> Every organization, person and amount here is invented. Try anything; changes are not saved and reset when the page reloads.</span><button id="ownbtn" class="primary">Start your own tracker</button>`;
+  d.innerHTML = `<span><b>Demo.</b> The family is borrowed from <i>Pride and Prejudice</i>; every organization and amount is invented. Try anything; changes are not saved and reset when the page reloads.</span><button id="ownbtn" class="primary">Start your own tracker</button>`;
   $("header").after(d);
 }
 function ownDialog() {

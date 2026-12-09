@@ -27,7 +27,8 @@ Tabs `Gifts`, `Organizations`, `Config`. Columns are found by header name, so th
 
 ## Demo and starting a new tracker
 
-`?demo` shows the tracker with invented data (`demo.js`): fictional places, people, organizations and amounts, about
+`?demo` shows the tracker with invented data (`demo.js`): the Darcys and Bingleys of Pride and Prejudice giving in Derbyshire and Hertfordshire, with invented
+organizations and amounts in dollars, about
 $120K a year across some 55 gifts, with history back four years. Nothing is saved.
 
 The demo's **Start your own tracker** button creates a Google Sheet in the visitor's own Drive, blank or filled with the
