@@ -2,8 +2,14 @@
 /* Family Giving Tracker: a static page over a Google Sheet.
    Data model (tabs): Gifts, Organizations, Config. Rows are found by Gift ID, never by row number. */
 const CFG = window.GT_CONFIG;
-const API = "https://sheets.googleapis.com/v4/spreadsheets/" + CFG.spreadsheetId;
-const DEMO = new URLSearchParams(location.search).has("demo");
+const PARAMS = new URLSearchParams(location.search);
+const DEMO = PARAMS.has("demo");
+// ?sheet=<id> opens someone else's tracker sheet (one made with "Start your own tracker") instead of the one in config.js
+const OWN = /^[\w-]{20,}$/.test(PARAMS.get("sheet") || "") ? PARAMS.get("sheet") : "";
+const SHEET_ID = OWN || CFG.spreadsheetId;
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+const API = SHEETS + "/" + SHEET_ID;
+const OWNER = OWN ? "the sheet's owner" : "David";
 const $ = (s, el) => (el || document).querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = n => (n ? "$" + Math.round(n).toLocaleString("en-US") : "–");
@@ -76,6 +82,11 @@ function ingest(tables) {
   const ch = c[0] || []; S.lists = {}; S.targets = {};
   const tcol = ch.findIndex(h => h === "Soft target" || h === "Vehicle budget");
   ch.forEach((h, i) => { if (h && (tcol < 0 || i < tcol)) S.lists[h] = c.slice(1).map(r => r[i]).filter(x => x !== "" && x != null); });
+  // Optional Config lists: "Vehicle methods" (one line per vehicle, "Vehicle: Method, Method") and "Switchable vehicles".
+  // A sheet without them falls back to the settings in config.js.
+  const vm = S.lists["Vehicle methods"]; S.vmethods = vm ? {} : (CFG.methods || {});
+  (vm || []).forEach(line => { const i = String(line).indexOf(":"); if (i > 0) S.vmethods[String(line).slice(0, i).trim()] = String(line).slice(i + 1).split(",").map(x => x.trim()).filter(Boolean); });
+  S.switchable = S.lists["Switchable vehicles"] || (vm ? [] : CFG.switchable || []);
   readTargets();
 }
 function readTargets() {
@@ -92,12 +103,12 @@ function pickSheet() {
   return new Promise((resolve, reject) => {
     if (!window.gapi) return reject(new Error("Google's file picker has not loaded yet. Try again in a moment."));
     gapi.load("picker", () => {
-      const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS).setFileIds(CFG.spreadsheetId).setMode(google.picker.DocsViewMode.LIST);
+      const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS).setFileIds(SHEET_ID).setMode(google.picker.DocsViewMode.LIST);
       new google.picker.PickerBuilder().addView(view).setOAuthToken(S.token).setDeveloperKey(CFG.apiKey).setAppId(CFG.appId)
-        .setTitle("Select the Family Giving Tracker sheet to give this page access")
+        .setTitle("Select the giving tracker sheet to give this page access")
         .setCallback(d => {
-          if (d.action === google.picker.Action.PICKED) return d.docs.some(x => x.id === CFG.spreadsheetId) ? resolve() : reject(new Error("That was a different file. Choose the Family Giving Tracker sheet."));
-          if (d.action === google.picker.Action.CANCEL) reject(new Error("No sheet was selected. If the list was empty, this Google account has not been given access to the giving sheet; ask David to share it with you."));
+          if (d.action === google.picker.Action.PICKED) return d.docs.some(x => x.id === SHEET_ID) ? resolve() : reject(new Error("That was a different file. Choose the giving tracker sheet."));
+          if (d.action === google.picker.Action.CANCEL) reject(new Error("No sheet was selected. If the list was empty, this Google account has not been given access to the giving sheet; ask " + OWNER + " to share it with you."));
         }).build().setVisible(true);
     });
   });
@@ -109,7 +120,7 @@ async function load() {
     catch (e) { if (DEMO || !e.status) throw e; say("Choose the giving sheet in the Google window to continue."); await pickSheet(); say("Loading…"); S.tables = await fetchTables(); }
     ingest(S.tables); say("");
   } catch (e) {
-    say(e.status ? "This Google account can't open the giving sheet. Ask David to share it with you." : e.message, true);
+    say(e.status ? "This Google account can't open the giving sheet. Ask " + OWNER + " to share it with you." : e.message, true);
     if (!S.gifts.length) $("#main").innerHTML = `<div id="signin"><p>The giving sheet isn't open yet.</p><button id="retry" class="primary">Try again</button></div>`;
     throw e;
   }
@@ -118,10 +129,12 @@ async function start() {
   if ($("#signin")) $("#signin").hidden = true;
   try { await load(); } catch (e) { return; }
   const years = [...new Set(S.gifts.map(g => g.year))].sort((a, b) => b - a);
+  if (!years.length) years.push(new Date().getFullYear()); // a new, empty sheet
   if (!years.includes(S.year)) S.year = years[0];
   $("#year").innerHTML = years.map(y => `<option${y === S.year ? " selected" : ""}>${y}</option>`).join("");
   $("#nav").hidden = $("#controls").hidden = false;
-  $("#sheetlink").href = "https://docs.google.com/spreadsheets/d/" + CFG.spreadsheetId + "/edit";
+  $("#sheetlink").hidden = $("#reload").hidden = DEMO; demoBar();
+  $("#sheetlink").href = "https://docs.google.com/spreadsheets/d/" + SHEET_ID + "/edit";
   if (!location.hash) location.hash = "#decide"; else render();
 }
 
@@ -207,9 +220,10 @@ function filterBar(extra) {
   return `<div class="bar">${sel("loc", "Location", S.lists["Location"] || [])}${sel("veh", "Vehicle", S.lists["Vehicle"] || [])}${sel("who", "Directed by", S.lists["Directed by"] || [])}
     <input data-f="q" placeholder="Search organization" value="${esc(f.q)}"><span class="sp"></span>${extra || ""}</div>`;
 }
+const veh0 = () => (S.lists["Vehicle"] || [])[0] || ""; // the main vehicle, listed first on the Config tab
 const vehOpts = cur => (S.lists["Vehicle"] || []).map(v => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
 // payment methods allowed for a vehicle (config.js); one choice means it is pre-selected
-const methodsFor = (v, payment) => ((CFG.methods || {})[v] || S.lists["Method"] || []).concat(payment ? ((CFG.paymentExtras || {})[v] || []) : []);
+const methodsFor = (v, payment) => (S.vmethods[v] || S.lists["Method"] || []).concat(payment ? ((CFG.paymentExtras || {})[v] || []) : []);
 const methodOpts = (v, cur, payment) => { const ms = methodsFor(v, payment); return (ms.length > 1 ? `<option value="">${payment ? "Method" : ""}</option>` : "") + ms.map(m => `<option${m === cur || ms.length === 1 ? " selected" : ""}>${esc(m)}</option>`).join(""); };
 const pledgeTag = g => (g.pledge ? ` <span class="tag pledge" title="${esc("Pledge: " + g.pledge)}">Pledged</span>` : "");
 const openPledges = () => S.gifts.filter(g => g.pledge && (isProp(g) || g.decision === "Approved") && !isSent(g));
@@ -291,13 +305,13 @@ function viewExecute() {
     const rows = todo.filter(g => g.vehicle === v).sort((a, b) => a.org.localeCompare(b.org));
     if (!rows.length) return;
     const one = methodsFor(v).length === 1; // a vehicle with a single way of paying needs no Method column
-    const sw = (CFG.switchable || []).includes(v); // these vehicles can hand a gift to one another at payment time
+    const sw = S.switchable.includes(v); // these vehicles can hand a gift to one another at payment time
     h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}${one ? ", paid by " + esc(methodsFor(v)[0].toLowerCase()) : ""}</small></h2>
       <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th>${sw ? "<th>Pay from</th>" : ""}${one ? "" : "<th>Method</th>"}<th>Reference</th><th>Date sent</th><th></th><th></th></tr>`;
     rows.forEach(g => {
       const lp = lastPaid(g);
       h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}${pledgeTag(g)}${g.notes ? `<div class="onote">${esc(g.notes)}</div>` : ""}</td><td class="n">${money(g.amount)}</td><td class="addr"${lp ? ` data-tip="${esc(money(lp.amount) + " from " + lp.vehicle + (lp.date ? ", sent " + lp.date : " in " + lp.year))}"` : ""}>${lp ? (!one && lp.method ? `<span class="lastm">${esc(lp.method)}</span>${lp.ref ? " " + esc(lp.ref) : ""} · ` : "") + lp.year + (lp.vehicle !== g.vehicle ? " · " + esc(lp.vehicle) : "") : "first gift"}</td>
-        ${sw ? `<td><select data-a="payfrom" title="Move this gift to another vehicle">${CFG.switchable.map(x => `<option${x === g.vehicle ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></td>` : ""}
+        ${sw ? `<td><select data-a="payfrom" title="Move this gift to another vehicle">${S.switchable.map(x => `<option${x === g.vehicle ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></td>` : ""}
         ${one ? "" : `<td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>`}
         <td><input class="ref" data-x="ref" value="${esc(g.ref)}" placeholder="${methodsFor(g.vehicle).includes("Check") ? "check no." : "confirmation"}"></td><td><input type="date" data-x="date" value="${esc(g.date || today())}"></td>
         <td><button data-a="sent" class="ok">Mark sent</button></td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen</button></td></tr>`;
@@ -306,8 +320,8 @@ function viewExecute() {
   });
   h += `<div class="card"><h2>Record a payment already made <small>for ${S.year}; overhead or any gift paid outside the decide-then-send flow</small></h2><div class="bar" style="padding:12px;margin:0">
     <input id="payorg" list="payorglist" placeholder="Payee" size="30"><datalist id="payorglist">${S.orgList.map(o => `<option value="${esc(o)}">`).join("")}</datalist>
-    <input id="payamt" class="amt" placeholder="Amount" inputmode="decimal"><select id="payveh">${vehOpts("Foundation")}</select>
-    <select id="paymeth">${methodOpts("Foundation", "", true)}</select>
+    <input id="payamt" class="amt" placeholder="Amount" inputmode="decimal"><select id="payveh">${vehOpts(veh0())}</select>
+    <select id="paymeth">${methodOpts(veh0(), "", true)}</select>
     <input id="payref" class="ref" placeholder="Reference"><input id="paydate" type="date" value="${today()}"><button id="addpay" class="primary">Record payment</button></div></div>`;
   if (sent.length) {
     h += `<div class="card"><h2>Sent, not yet confirmed <small>${sent.length} gifts, ${money(sent.reduce((s, g) => s + g.amount, 0))}</small></h2><table><tr><th>Organization</th><th class="n">Amount</th><th>Vehicle</th><th>Method</th><th>Reference</th><th>Date sent</th><th></th></tr>`;
@@ -322,15 +336,17 @@ function viewBudget() {
   const agg = (rows) => ({ prop: rows.filter(g => isProp(g)).reduce((s, g) => s + g.proposed, 0), appr: rows.filter(g => g.decision === "Approved").reduce((s, g) => s + g.amount, 0),
     sent: rows.filter(g => g.decision === "Approved" && isSent(g)).reduce((s, g) => s + g.amount, 0), n: rows.filter(g => g.decision === "Approved" || isProp(g)).length });
   const T = agg(giving), total = T.prop + T.appr, t = S.targets;
-  const tTotal = t["Total giving, excluding overhead ($)"], tSea = t["Seattle, maximum share of total"], tCape = t["Cape Cod, minimum share of total"], tSeaN = t["Seattle, maximum number of gifts"], tSmall = t["Seattle, maximum gifts of $2,500 or less"];
+  const tTotal = t["Total giving, excluding overhead ($)"], rule = (k, r) => t[k + ", " + r];
+  const smallLoc = (S.lists["Location"] || []).find(l => rule(l, "maximum gifts of $2,500 or less") != null), tSmall = smallLoc && rule(smallLoc, "maximum gifts of $2,500 or less");
   const table = (title, keys, field, withTargets, bud) => {
     const hb = bud && Object.keys(bud).length;
     let h = `<div class="card"><h2>${title}</h2><table><tr><th></th><th class="n">Still proposed</th><th class="n">Approved</th><th class="n">Sent</th><th class="n">Approved + proposed</th><th class="n">Gifts</th><th class="n">Share</th>${hb ? `<th class="n">Available</th><th class="n">Left to allocate</th>` : ""}${withTargets ? "<th>Soft target</th>" : ""}</tr>`;
     keys.forEach(k => {
       const a = agg(giving.filter(g => g[field] === k)), tot = a.prop + a.appr, share = total ? tot / total : 0; if (!tot && !a.n) return;
       let tg = "";
-      if (withTargets && k === "Seattle" && tSea != null) tg = `<span class="${share > tSea ? "over" : "fine"}">at most ${pct(tSea)}</span>${tSeaN != null ? ` · <span class="${a.n > tSeaN ? "over" : "fine"}">at most ${tSeaN} gifts</span>` : ""}`;
-      if (withTargets && k === "Cape Cod" && tCape != null) tg = `<span class="${share < tCape ? "under" : "fine"}">at least ${pct(tCape)}</span>`;
+      if (withTargets) { const mx = rule(k, "maximum share of total"), mn = rule(k, "minimum share of total"), mxN = rule(k, "maximum number of gifts");
+        tg = [mx != null ? `<span class="${share > mx ? "over" : "fine"}">at most ${pct(mx)}</span>` : "", mn != null ? `<span class="${share < mn ? "under" : "fine"}">at least ${pct(mn)}</span>` : "",
+          mxN != null ? `<span class="${a.n > mxN ? "over" : "fine"}">at most ${mxN} gifts</span>` : ""].filter(Boolean).join(" · "); }
       h += `<tr><td>${esc(k || "(none)")}</td><td class="n">${money(a.prop)}</td><td class="n">${money(a.appr)}</td><td class="n">${money(a.sent)}</td><td class="n">${money(tot)}</td><td class="n">${a.n}</td><td class="n">${pct(share)}</td>${hb ? (bud[k] != null ? `<td class="n">${money(bud[k])}</td><td class="n ${bud[k] - tot < -0.5 ? "over" : bud[k] - tot > 0.5 ? "under" : "fine"}">${bud[k] - tot < -0.5 ? money(tot - bud[k]) + " over" : bud[k] - tot > 0.5 ? money(bud[k] - tot) + " unallocated" : "fully allocated"}</td>` : "<td></td><td></td>") : ""}${withTargets ? `<td>${tg}</td>` : ""}</tr>`;
     });
     h += `<tr class="tot"><td>Total</td><td class="n">${money(T.prop)}</td><td class="n">${money(T.appr)}</td><td class="n">${money(T.sent)}</td><td class="n">${money(total)}</td><td class="n">${T.n}</td><td></td>${hb ? "<td></td><td></td>" : ""}${withTargets ? `<td>${tTotal ? `${money(tTotal)} target, ${money(Math.abs(tTotal - total))} ${total > tTotal ? "over" : "under"}` : ""}</td>` : ""}</tr></table></div>`;
@@ -349,23 +365,23 @@ function viewBudget() {
     pyr += `<tr><td>${label}</td><td class="n">${a.length}</td><td class="n">${money(sum)}</td><td><div class="meter"><i style="width:${(100 * sum / maxTier).toFixed(0)}%"></i></div></td><td class="n">${p.length}</td><td class="n">${money(p.reduce((s, o) => s + o.v, 0))}</td></tr>`;
   });
   pyr += `<tr class="tot"><td>Total</td><td class="n">${cur.length}</td><td class="n">${money(cur.reduce((s, o) => s + o.v, 0))}</td><td></td><td class="n">${prev.length}</td><td class="n">${money(prev.reduce((s, o) => s + o.v, 0))}</td></tr></table></div>`;
-  const smallSea = cur.filter(o => o.loc === "Seattle" && o.v <= 2500).length;
+  const smallSea = cur.filter(o => o.loc === smallLoc && o.v <= 2500).length;
   const oh = gs.filter(g => g.loc === "Overhead" && g.decision === "Approved").reduce((s, g) => s + g.amount, 0);
-  const note = `<div class="bar"><span>Seattle organizations receiving $2,500 or less: <b class="${tSmall != null && smallSea > tSmall ? "over" : "fine"}">${smallSea}</b>${tSmall != null ? " (soft cap " + tSmall + ")" : ""}</span><span>Overhead paid: <b>${money(oh)}</b></span><span style="color:var(--mute)">Targets are soft and are edited on the Config tab of the sheet.</span></div>`;
+  const note = `<div class="bar">${smallLoc ? `<span>${esc(smallLoc)} organizations receiving $2,500 or less: <b class="${smallSea > tSmall ? "over" : "fine"}">${smallSea}</b> (soft cap ${tSmall})</span>` : ""}<span>Overhead paid: <b>${money(oh)}</b></span><span style="color:var(--mute)">Targets are soft and are edited on the Config tab of the sheet.</span></div>`;
   const vb = Object.keys(S.vbudget || {}).map(budgetCallout).join("");
   return note + vb + table("By location", S.lists["Location"] || [], "loc", true) + `<div class="grid2">` + table("By vehicle", S.lists["Vehicle"] || [], "vehicle", false, S.vbudget) + table("By who directs", S.lists["Directed by"] || [], "who") + `</div>` + pyr;
 }
 function viewPledges() {
   const op = openPledges().sort((x, y) => x.org.localeCompare(y.org) || x.year - y.year), pv = g => (g.decision === "Approved" ? g.amount : g.proposed);
-  const opTot = op.reduce((t, g) => t + pv(g), 0), opFdn = op.filter(g => g.vehicle === "Foundation").reduce((t, g) => t + pv(g), 0);
+  const opTot = op.reduce((t, g) => t + pv(g), 0), opFdn = op.filter(g => g.vehicle === veh0()).reduce((t, g) => t + pv(g), 0);
   let pl = `<div class="card"><h2>Pledges <small>commitments for this and future years that have not been paid yet; all years, whatever year is selected</small></h2>`;
   if (op.length) {
     pl += `<table><tr><th>Organization</th><th>Pledge</th><th class="n">Year</th><th class="n">Amount</th><th>Vehicle</th><th>Status</th><th>Note</th></tr>` +
       op.map(g => `<tr><td class="org">${orgLink(g.org)}</td><td>${esc(g.pledge)}</td><td class="n">${g.year}</td><td class="n">${money(pv(g))}</td><td>${esc(g.vehicle)}</td><td>${g.decision === "Approved" ? "Confirmed for the year, not yet sent" : "To be confirmed in " + g.year}</td><td class="addr">${esc(g.notes)}</td></tr>`).join("") +
-      `<tr class="tot"><td>Outstanding</td><td></td><td></td><td class="n">${money(opTot)}</td><td colspan="3">${money(opFdn)} of this is from the Foundation</td></tr></table>`;
+      `<tr class="tot"><td>Outstanding</td><td></td><td></td><td class="n">${money(opTot)}</td><td colspan="3">${money(opFdn)} of this is from ${esc(veh0() === "Foundation" ? "the Foundation" : veh0())}</td></tr></table>`;
   } else pl += `<div class="empty">No pledges are outstanding.</div>`;
   pl += `<div class="bar" style="padding:12px;margin:0;border-top:1px solid var(--line)"><b>Record a pledge</b><input id="plorg" list="plorglist" placeholder="Organization" size="28"><datalist id="plorglist">${S.orgList.map(o => `<option value="${esc(o)}">`).join("")}</datalist>
-    <select id="plveh">${vehOpts("Foundation")}</select><label>First year <input id="plyear" class="amt" style="width:70px" value="${Math.max(S.year, new Date().getFullYear()) + 1}" inputmode="numeric"></label>
+    <select id="plveh">${vehOpts(veh0())}</select><label>First year <input id="plyear" class="amt" style="width:70px" value="${Math.max(S.year, new Date().getFullYear()) + 1}" inputmode="numeric"></label>
     <input id="plamts" placeholder="Amount for each year, e.g. 7500, 5000, 5000" size="34"><input id="plnote" class="note" placeholder="How and when it was agreed"><button id="addpledge" class="primary">Record pledge</button></div></div>`;
   const paid = S.gifts.filter(g => g.pledge && isSent(g)).sort((x, y) => y.year - x.year || x.org.localeCompare(y.org));
   let done = `<div class="card"><h2>Pledged gifts already paid <small>${paid.length ? paid.length + (paid.length === 1 ? " gift, " : " gifts, ") + money(paid.reduce((t, g) => t + g.amount, 0)) : "none yet"}</small></h2>`;
@@ -500,7 +516,7 @@ function render() {
   if (!S.gifts.length && !S.tables) return;
   const hash = location.hash || "#decide", view = hash.split("/")[0];
   const ys = [...new Set(S.gifts.map(g => g.year))].sort((x, y) => y - x), ysel = $("#year"); // keep the year list current when a pledge adds future years
-  if (ysel && ysel.options.length !== ys.length) ysel.innerHTML = ys.map(y => `<option${y === S.year ? " selected" : ""}>${y}</option>`).join("");
+  if (ysel && ys.length && ysel.options.length !== ys.length) ysel.innerHTML = ys.map(y => `<option${y === S.year ? " selected" : ""}>${y}</option>`).join("");
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === view));
   const m = $("#main");
   if (view === "#org") m.innerHTML = viewOrg(decodeURIComponent(hash.slice(5)));
@@ -622,27 +638,79 @@ document.addEventListener("change", e => {
 window.addEventListener("hashchange", render);
 window.addEventListener("load", () => { if (DEMO || restoreToken()) start(); });
 
-/* ---------- demo data (?demo) : invented organizations, nothing is saved ---------- */
-function demoTables() {
-  if (window.GT_DEMO_TABLES) return window.GT_DEMO_TABLES; // test hook
-  const orgs = [["Org ID", "Organization", "Location", "Category", "Directed by", "Org type", "EIN", "Usual vehicle", "Country", "Address line 1", "Address line 2", "City", "State", "ZIP", "Also appears as", "Notes", "Status"],
-    ["O001", "Example Food Bank", "Seattle", "Basic Needs", "D&E", "501c3", "", "Foundation", "USA", "1 Main St", "", "Seattle", "WA", "98101"],
-    ["O002", "Sample Land Trust", "Cape Cod", "Conservation/Climate", "All", "501c3", "", "Foundation"], ["O003", "Demo Library Friends", "Cape Cod", "Community Building", "Sue", "501c3", "", "Fidelity"],
-    ["O004", "Placeholder Scholars", "Seattle", "Educational Equity", "Emily", "501c3", "", "DAF"], ["O005", "Test Voting Project", "National", "Democracy", "David", "501c3", "", "DAF"],
-    ["O006", "Imaginary Land Trust", "Cape Cod", "Conservation/Climate", "All", "", "", "", "", "", "", "", "", "", "", "Suggested at the summer meeting", "Considering"]];
-  const H = ["Gift ID", "Year", "Organization", "Location", "Category", "Directed by", "Org total last year ($)", "Proposed ($)", "Decision", "Amount ($)", "Vehicle", "Payment status", "Method", "Reference", "Date sent", "Notes", "Pledge"];
-  const gifts = [H]; let n = 1; const y = new Date().getFullYear();
-  orgs.slice(1).forEach((o, i) => { const amt = [10000, 15000, 2500, 5000, 1000][i]; if (amt == null) return;
-    gifts.push(["G" + String(n++).padStart(4, "0"), y - 1, o[1], "", "", "", "", "", "Approved", amt, o[7], "Confirmed", "Check", "10" + i, (y - 1) + "-12-10", ""]);
-    gifts.push(["G" + String(n++).padStart(4, "0"), y, o[1], "", "", "", "", amt, i === 0 ? "Approved" : "Proposed", i === 0 ? amt : "", o[7], i === 0 ? "To send" : "", "", "", "", ""]); });
-  gifts.push(["G" + String(n++).padStart(4, "0"), y + 1, "Example Food Bank", "", "", "", "", 7500, "Proposed", "", "Foundation", "", "", "", "", "Agreed by letter", "Example Food Bank " + (y + 1)]);
-  const cfg = [["Location", "Vehicle", "Category", "Directed by", "Org type", "Decision", "Payment status", "Method", "", "Soft target", String(y), "", "", "Vehicle budget", String(y)],
-    ["Seattle", "Foundation", "Basic Needs", "David", "501c3", "Proposed", "To send", "Check", "", "Total giving, excluding overhead ($)", 40000, "", "", "Fidelity", 3000],
-    ["Cape Cod", "DAF", "Democracy", "Emily", "501c4", "Approved", "Sent", "eCheck", "", "Seattle, maximum share of total", 0.4],
-    ["National", "Fidelity", "", "D&E", "", "Declined", "Confirmed", "Card", "", "Cape Cod, minimum share of total", 0.4],
-    ["Overhead", "Cape Cod Foundation", "", "Sue", "", "Deferred", "", "Online grant", "", "Seattle, maximum number of gifts", 35], ["", "", "", "All", "", "", "", "", "", "Seattle, maximum gifts of $2,500 or less", 15]];
-  return [gifts, orgs, cfg];
+/* ---------- demo data (?demo): invented organizations, nothing is saved. Built in demo.js ---------- */
+function demoTables() { return window.GT_DEMO_TABLES || window.GT_DEMO.tables(); } // GT_DEMO_TABLES is a test hook
+
+/* ---------- demo banner and "start your own tracker" ----------
+   The demo offers to create a new Google Sheet in the visitor's own Drive, blank or filled with the demo data, and
+   then opens this page on that sheet (?sheet=<id>). With the drive.file scope the page can see only the sheet it made. */
+function demoBar() {
+  if (!DEMO || $("#demobar")) return;
+  const d = document.createElement("div"); d.id = "demobar";
+  d.innerHTML = `<span><b>Demo.</b> Every organization, person and amount here is invented. Try anything; changes are not saved and reset when the page reloads.</span><button id="ownbtn" class="primary">Start your own tracker</button>`;
+  $("header").after(d);
 }
+function ownDialog() {
+  let d = $("#owndlg"); if (!d) { d = document.createElement("dialog"); d.id = "owndlg"; document.body.appendChild(d); }
+  d.innerHTML = `<h2>Start your own tracker</h2>
+    <p>This creates one Google Sheet in your own Google Drive and opens it in this tracker. The sheet is yours: it holds all the data, and you decide who it is shared with.</p>
+    <p>Google will ask you to sign in and to let this page work with files it creates. It can see only the sheet it makes for you, nothing else in your Drive.</p>
+    <div class="choices"><button data-own="blank" class="primary">Create a blank sheet</button><button data-own="demo">Create a sheet with the demo data</button><button data-own="cancel">Cancel</button></div>
+    <p class="small">A blank sheet has the headings and starter lists (locations, vehicles, categories) for you to change on its Config tab. The demo version is a copy to experiment with.</p><div id="ownmsg" role="status"></div>`;
+  d.showModal();
+}
+function getToken() {
+  return new Promise((resolve, reject) => {
+    if (S.token) return resolve(S.token);
+    if (!window.google || !google.accounts) return reject(new Error("Google sign-in has not loaded yet. Try again in a moment."));
+    google.accounts.oauth2.initTokenClient({ client_id: CFG.clientId, scope: CFG.scope,
+      error_callback: e => reject(new Error(e && e.type === "popup_closed" ? "The Google sign-in window was closed." : "Google sign-in could not open. Allow pop-ups for this page and try again.")),
+      callback: r => {
+        if (r.error) return reject(new Error("Sign-in failed: " + r.error));
+        S.token = r.access_token;
+        try { sessionStorage.setItem("gt_tok", JSON.stringify({ t: r.access_token, x: Date.now() + (r.expires_in - 60) * 1000 })); } catch (e) {}
+        resolve(S.token);
+      } }).requestAccessToken({ prompt: "" });
+  });
+}
+async function createSheet(withDemo) {
+  const token = await getToken();
+  const post = async (url, body) => {
+    const r = await fetch(url, { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error("Google could not create the sheet (" + r.status + "): " + (await r.text()).slice(0, 300));
+    return r.json();
+  };
+  const v = GT_DEMO.sheetValues(withDemo ? GT_DEMO.tables() : GT_DEMO.blankTables());
+  const tabs = ["Organizations", "Gifts", "Budget", "Config"];
+  const made = await post(SHEETS, { properties: { title: withDemo ? "Giving Tracker (demo data)" : "Giving Tracker" },
+    sheets: tabs.map((title, i) => ({ properties: { sheetId: i + 1, title, gridProperties: { rowCount: 1000, columnCount: 26, frozenRowCount: title === "Budget" ? 0 : 1 } } })) });
+  const id = made.spreadsheetId;
+  await post(SHEETS + "/" + id + "/values:batchUpdate", { valueInputOption: "USER_ENTERED", data: tabs.map(t => ({ range: t + "!A1", values: v[t] })) });
+  // Formatting is a nicety; the tracker works without it, so a failure here is not fatal.
+  const fmt = (sheetId, r0, r1, c0, c1, format) => ({ repeatCell: { range: { sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 }, cell: { userEnteredFormat: format }, fields: "userEnteredFormat(" + Object.keys(format).join(",") + ")" } });
+  const bold = { textFormat: { bold: true } }, money$ = { numberFormat: { type: "NUMBER", pattern: "$#,##0" } };
+  try {
+    await post(SHEETS + "/" + id + ":batchUpdate", { requests: [fmt(1, 0, 1, 0, 26, bold), fmt(2, 0, 1, 0, 26, bold), fmt(4, 0, 1, 0, 26, bold), fmt(3, 0, 1, 0, 1, bold), ...v.heads.map(r => fmt(3, r, r + 1, 0, 9, bold)),
+      fmt(2, 1, 1000, 14, 15, { numberFormat: { type: "DATE", pattern: "yyyy-mm-dd" } }), fmt(2, 1, 1000, 6, 8, money$), fmt(2, 1, 1000, 9, 10, money$),
+      fmt(3, 3, v.Budget.length, 1, 5, money$), fmt(3, 3, v.Budget.length, v.shareCol, v.shareCol + 1, { numberFormat: { type: "PERCENT", pattern: "0.0%" } })] });
+  } catch (e) { console.warn(e); }
+  return id;
+}
+document.addEventListener("click", async e => {
+  const t = e.target;
+  if (t.id === "ownbtn") return ownDialog();
+  if (!t.dataset.own) return;
+  const d = $("#owndlg"), msg = $("#ownmsg");
+  if (t.dataset.own === "cancel") return d.close();
+  d.querySelectorAll("button").forEach(b => (b.disabled = true)); msg.className = ""; msg.textContent = "Creating the sheet in your Google Drive…";
+  try {
+    const id = await createSheet(t.dataset.own === "demo"), url = location.origin + location.pathname + "?sheet=" + id;
+    d.innerHTML = `<h2>Your sheet is ready</h2><p>Your tracker lives at this address. Bookmark it; it is how you get back to your own data:</p>
+      <p><a href="${esc(url)}"><b>${esc(url)}</b></a></p>
+      <p>To let family members use it, share the Google Sheet with them and send them the same address. View-only sharing lets them look without changing anything.</p>
+      <div class="choices"><a class="btn primary" href="${esc(url)}">Open my tracker</a><a class="btn" target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/${esc(id)}/edit">Open the sheet</a></div>`;
+  } catch (err) { msg.className = "err"; msg.textContent = err.message; d.querySelectorAll("button").forEach(b => (b.disabled = false)); }
+});
 
 /* ---------- hover tooltip for charts ---------- */
 const tipEl = document.createElement("div"); tipEl.id = "tip"; tipEl.hidden = true; document.body.appendChild(tipEl);

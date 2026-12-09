@@ -79,3 +79,13 @@ input.note{width:100%;min-width:200px;max-width:360px}.onote{font-size:12px;colo
 .orgform{display:flex;flex-wrap:wrap;gap:10px 14px;padding:4px 12px 12px;border-bottom:1px solid var(--line)}.orgform label{display:flex;flex-direction:column;font-size:12px;color:var(--mute);gap:2px}.lastm{color:var(--ink);font-weight:600}
 button.danger{color:#fff;background:var(--bad);border-color:var(--bad)}
 a.site{font-size:13px;font-weight:400;color:#1f3864}
+
+#demobar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:8px 16px;background:#eef4fb;border-bottom:1px solid #c5d8ee}
+dialog#owndlg{max-width:560px;border:1px solid var(--line);border-radius:8px;padding:20px 24px;box-shadow:0 8px 30px rgba(0,0,0,.2)}
+dialog#owndlg::backdrop{background:rgba(0,0,0,.35)}
+dialog#owndlg h2{margin:0 0 8px}
+dialog#owndlg .choices{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+dialog#owndlg .small{color:var(--mute);font-size:13px}
+dialog#owndlg .err{color:#b3261e}
+a.btn{display:inline-block;padding:6px 12px;border:1px solid var(--line);border-radius:6px;text-decoration:none;color:inherit;background:#fff}
+a.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
