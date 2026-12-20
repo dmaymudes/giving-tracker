@@ -677,6 +677,11 @@ document.addEventListener("change", e => {
 });
 window.addEventListener("hashchange", render);
 window.addEventListener("load", () => { if (DEMO || restoreToken()) start(); });
+// Footer stamp: when the live copy of this file was published, read from the server's Last-Modified header, so it changes with every deploy
+fetch("app.js", { method: "HEAD", cache: "no-store" }).then(r => {
+  const d = new Date(r.headers.get("Last-Modified") || ""); if (isNaN(d)) return;
+  $("#updated").textContent = " · Updated " + d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}).catch(() => {});
 
 /* ---------- demo data (?demo): invented organizations, nothing is saved. Built in demo.js ---------- */
 function demoTables() { return window.GT_DEMO_TABLES || window.GT_DEMO.tables(); } // GT_DEMO_TABLES is a test hook
