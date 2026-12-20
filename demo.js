@@ -86,10 +86,11 @@ window.GT_DEMO = (function () {
   function rng(seed) { return function () { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
   const p2 = n => String(n).padStart(2, "0");
 
-  function configTable(y, lists, targets, budgets) {
-    const head = ["Location", "Vehicle", "Category", "Directed by", "Org type", "Decision", "Payment status", "Method", "Vehicle methods", "Switchable vehicles", "", "Soft target", y, "Source / notes", "", "Vehicle budget", y, "Source / notes"];
-    const n = Math.max(targets.length, budgets.length, ...lists.map(l => l.length)), rows = [head];
-    for (let i = 0; i < n; i++) rows.push(lists.map(l => (l[i] == null ? "" : l[i])).concat([""], targets[i] || ["", "", ""], [""], budgets[i] || ["", "", ""]));
+  // ret: the envelope return addresses, "Location: line | line | line", with "Other" for every other location
+  function configTable(y, lists, targets, budgets, ret) {
+    const head = ["Location", "Vehicle", "Category", "Directed by", "Org type", "Decision", "Payment status", "Method", "Vehicle methods", "Switchable vehicles", "", "Soft target", y, "Source / notes", "", "Vehicle budget", y, "Source / notes", "", "Return addresses"];
+    const n = Math.max(targets.length, budgets.length, ret.length, ...lists.map(l => l.length)), rows = [head];
+    for (let i = 0; i < n; i++) rows.push(lists.map(l => (l[i] == null ? "" : l[i])).concat([""], targets[i] || ["", "", ""], [""], budgets[i] || ["", "", ""], ["", ret[i] || ""]));
     return rows;
   }
   const CATS = ["Alumni", "Arts", "Basic Needs", "Community Building", "Conservation/Climate", "Democracy", "Educational Equity", "Family/Parent Support", "Health and Mental Health", "Journalism"];
@@ -145,7 +146,8 @@ window.GT_DEMO = (function () {
         Object.keys(METHODS).map(v => v + ": " + METHODS[v].join(", ")), [FF, DAF]],
       [["Total giving, excluding overhead ($)", 120000, "Agreed at the January family meeting"], [L + ", maximum share of total", 0.45, "Keep room for Hertfordshire"], [T + ", minimum share of total", 0.35, ""],
         [L + ", maximum number of gifts", 24, "Fewer, larger gifts"], [L + ", maximum gifts of $2,500 or less", 14, ""]],
-      [[CF, 10500, "Spendable amount the community foundation set for this year"]]);
+      [[CF, 10500, "Spendable amount the community foundation set for this year"]],
+      [T + ": The Bingleys | Netherfield Park | Meryton, Hertfordshire HT99 1NP", "Other: The Darcys | Pemberley House | Lambton, Derbyshire DE99 1PH"]);
     return [gifts, orgs, cfg];
   }
 
@@ -156,7 +158,8 @@ window.GT_DEMO = (function () {
         ["Foundation: Check, eCheck, Card", "Donor-advised fund: Online grant", "Personal: Card, Check"], ["Foundation", "Donor-advised fund"]],
       [["Total giving, excluding overhead ($)", "", "Optional: this year's giving target in dollars"], ["Local, maximum share of total", "", "Optional: a fraction such as 0.4. Name these rows after your own locations."],
         ["Local, minimum share of total", "", "Optional"], ["Local, maximum number of gifts", "", "Optional"], ["Local, maximum gifts of $2,500 or less", "", "Optional"]],
-      [["", "", "Optional: a vehicle name and the amount it has available this year"]]);
+      [["", "", "Optional: a vehicle name and the amount it has available this year"]],
+      ["Other: Your name | Street address | City ST ZIP"]);
     return [[GH], [OH], cfg];
   }
 

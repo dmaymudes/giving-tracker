@@ -87,6 +87,11 @@ function ingest(tables) {
   const vm = S.lists["Vehicle methods"]; S.vmethods = vm ? {} : (CFG.methods || {});
   (vm || []).forEach(line => { const i = String(line).indexOf(":"); if (i > 0) S.vmethods[String(line).slice(0, i).trim()] = String(line).slice(i + 1).split(",").map(x => x.trim()).filter(Boolean); });
   S.switchable = S.lists["Switchable vehicles"] || (vm ? [] : CFG.switchable || []);
+  // Optional "Return addresses" column on the Config tab, anywhere in row 1: one cell per location, "Location: line | line | line".
+  // "Other" covers every location without its own line. Kept in the sheet, not here, so the addresses stay out of this public code.
+  const ri = ch.indexOf("Return addresses"); S.retaddr = {};
+  if (ri >= 0) c.slice(1).forEach(r => { const line = String(r[ri] == null ? "" : r[ri]), i = line.indexOf(":");
+    if (i > 0) S.retaddr[line.slice(0, i).trim()] = line.slice(i + 1).split(/\s*\|\s*|\n/).map(x => x.trim()).filter(Boolean); });
   readTargets();
 }
 function readTargets() {
@@ -296,6 +301,36 @@ function viewDecide() {
     <select id="conswho"><option value="">Directed by</option>${optList("Directed by")}</select><input id="consnote" class="note" placeholder="Why it is of interest"><button id="addcons" class="primary">Add to the list</button></div></div>`;
   return h;
 }
+/* ---------- envelopes for mailing checks: 6.5" x 4", printed from the Execute screen ---------- */
+const takesCheck = v => methodsFor(v).includes("Check");
+function mailTo(org) {
+  const o = S.orgs[org] || {}, f = k => String(o[k] == null ? "" : o[k]).trim();
+  let zip = f("ZIP"); if (/^\d{1,4}$/.test(zip)) zip = zip.padStart(5, "0"); // the sheet can drop a ZIP's leading zero
+  const city = [f("City"), [f("State"), zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  if (!f("Address line 1") || !city) return null;
+  return [org, f("Address line 1"), f("Address line 2"), city, /^(us|usa|united states)?$/i.test(f("Country")) ? "" : f("Country")].filter(Boolean);
+}
+const returnFor = loc => S.retaddr[loc] || S.retaddr["Other"] || null;
+function printEnvelopes(gifts) {
+  const noAddr = gifts.filter(g => !mailTo(g.org)), noRet = gifts.filter(g => !returnFor(g.loc));
+  if (noAddr.length) return say("No mailing address for " + noAddr.map(g => g.org).join(", ") + ". Add it on the organization's page (click its name), then print again.", true);
+  if (noRet.length) return say("No return address for " + [...new Set(noRet.map(g => g.loc || "(no location)"))].join(", ") + ". Add a \"Return addresses\" column to the Config tab of the sheet with lines like \"Other: Name | Street | City ST ZIP\", then press Reload.", true);
+  const lines = a => a.map(esc).join("<br>");
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Envelopes</title><style>
+    @page{size:6.5in 4in;margin:0}html,body{margin:0;padding:0}
+    body{font:10pt/1.3 Helvetica,Arial,sans-serif;color:#000}
+    .env{position:relative;width:6.5in;height:4in;overflow:hidden;page-break-after:always;break-after:page}.env:last-child{page-break-after:auto;break-after:auto}
+    .ret{position:absolute;left:.3in;top:.3in}
+    .to{position:absolute;left:2.4in;top:1.7in;font-size:12pt;line-height:1.35}
+    @media screen{body{background:#ccc}.env{background:#fff;margin:12px auto;box-shadow:0 1px 4px rgba(0,0,0,.3)}}
+    </style></head><body>${gifts.map(g => `<div class="env"><div class="ret">${lines(returnFor(g.loc))}</div><div class="to">${lines(mailTo(g.org))}</div></div>`).join("")}</body></html>`;
+  const fr = document.createElement("iframe");
+  fr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  document.body.appendChild(fr);
+  const d = fr.contentDocument; d.open(); d.write(html); d.close();
+  setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => fr.remove(), 60000); }, 100);
+  say(gifts.length === 1 ? "Envelope for " + gifts[0].org + " sent to the print dialog." : gifts.length + " envelopes sent to the print dialog.");
+}
 function viewExecute() {
   const all = yearGifts().filter(passes);
   const todo = all.filter(g => g.decision === "Approved" && !isSent(g)), sent = all.filter(g => g.decision === "Approved" && g.pay === "Sent");
@@ -306,7 +341,7 @@ function viewExecute() {
     if (!rows.length) return;
     const one = methodsFor(v).length === 1; // a vehicle with a single way of paying needs no Method column
     const sw = S.switchable.includes(v); // these vehicles can hand a gift to one another at payment time
-    h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}${one ? ", paid by " + esc(methodsFor(v)[0].toLowerCase()) : ""}</small></h2>
+    h += `<div class="card"><h2>${esc(v || "No vehicle set")} <small>${rows.length} to send, ${money(rows.reduce((s, g) => s + g.amount, 0))}${one ? ", paid by " + esc(methodsFor(v)[0].toLowerCase()) : ""}</small>${takesCheck(v) ? `<span class="sp"></span><button data-envveh="${esc(v)}" title="Print an envelope for every gift below whose method is Check">Print check envelopes</button>` : ""}</h2>
       <table><tr><th>Organization</th><th class="n">Amount</th><th>Last time</th>${sw ? "<th>Pay from</th>" : ""}${one ? "" : "<th>Method</th>"}<th>Reference</th><th>Date sent</th><th></th><th></th></tr>`;
     rows.forEach(g => {
       const lp = lastPaid(g);
@@ -314,7 +349,7 @@ function viewExecute() {
         ${sw ? `<td><select data-a="payfrom" title="Move this gift to another vehicle">${S.switchable.map(x => `<option${x === g.vehicle ? " selected" : ""}>${esc(x)}</option>`).join("")}</select></td>` : ""}
         ${one ? "" : `<td><select data-x="method">${methodOpts(g.vehicle, g.method)}</select></td>`}
         <td><input class="ref" data-x="ref" value="${esc(g.ref)}" placeholder="${methodsFor(g.vehicle).includes("Check") ? "check no." : "confirmation"}"></td><td><input type="date" data-x="date" value="${esc(g.date || today())}"></td>
-        <td><button data-a="sent" class="ok">Mark sent</button></td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen</button></td></tr>`;
+        <td><button data-a="sent" class="ok">Mark sent</button>${takesCheck(g.vehicle) ? ` <button data-a="envelope" title="Print an envelope to mail the check">Envelope</button>` : ""}</td><td style="text-align:right"><button data-a="undecide" class="danger" title="Send this gift back to Decide as a proposal">Reopen</button></td></tr>`;
     });
     h += `</table></div>`;
   });
@@ -326,7 +361,7 @@ function viewExecute() {
   if (sent.length) {
     h += `<div class="card"><h2>Sent, not yet confirmed <small>${sent.length} gifts, ${money(sent.reduce((s, g) => s + g.amount, 0))}</small></h2><table><tr><th>Organization</th><th class="n">Amount</th><th>Vehicle</th><th>Method</th><th>Reference</th><th>Date sent</th><th></th></tr>`;
     sent.sort((a, b) => a.date.localeCompare(b.date)).forEach(g => (h += `<tr data-id="${esc(g.id)}"><td class="org">${orgLink(g.org)}</td><td class="n">${money(g.amount)}</td><td>${esc(g.vehicle)}</td><td>${esc(g.method)}</td><td>${esc(g.ref)}</td><td>${esc(g.date)}</td>
-      <td><button data-a="confirm" class="ok">Confirm</button> <button data-a="unsend">Undo</button></td></tr>`));
+      <td><button data-a="confirm" class="ok">Confirm</button> <button data-a="unsend">Undo</button>${g.method === "Check" ? ` <button data-a="envelope" title="Print an envelope to mail the check">Envelope</button>` : ""}</td></tr>`));
     h += `</table></div>`;
   }
   return h;
@@ -602,7 +637,12 @@ document.addEventListener("click", e => {
     if (+date.slice(0, 4) !== S.year && !confirm("That date is not in " + S.year + ". Record it under " + S.year + " anyway?")) return;
     return act(() => addGift(org, amt, $("#payveh").value, { method: $("#paymeth").value, ref: $("#payref").value.trim(), date }));
   }
+  if (t.dataset.envveh != null) {
+    const card = t.closest(".card"), gs = [...card.querySelectorAll("tr[data-id]")].filter(tr => { const m = $('[data-x="method"]', tr); return m ? m.value === "Check" : true; }).map(giftOf).filter(Boolean);
+    return gs.length ? printEnvelopes(gs) : say("None of these gifts has Check chosen as its method. Choose Check in the Method column, or use a row's Envelope button.", true);
+  }
   const a = t.dataset.a, g = a && giftOf(t); if (!g) return;
+  if (a === "envelope") return printEnvelopes([g]);
   const tr = t.closest("tr"), x = k => { const el = $(`[data-x="${k}"]`, tr); return el ? el.value : ""; };
   const payMethod = x("method") || (methodsFor(g.vehicle).length === 1 ? methodsFor(g.vehicle)[0] : "");
   const F = { approve: { decision: "Approved", amount: g.proposed, pay: "To send" }, defer: { decision: "Deferred" }, decline: { decision: "Declined" },
