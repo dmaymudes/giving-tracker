@@ -320,8 +320,8 @@ function printEnvelopes(gifts) {
     @page{size:6.5in 4in;margin:0}html,body{margin:0;padding:0}
     body{font:10pt/1.3 Helvetica,Arial,sans-serif;color:#000}
     .env{position:relative;width:6.5in;height:4in;overflow:hidden;page-break-after:always;break-after:page}.env:last-child{page-break-after:auto;break-after:auto}
-    .ret{position:absolute;left:.3in;top:.3in}
-    .to{position:absolute;left:2.4in;top:1.7in;font-size:12pt;line-height:1.35}
+    .ret{position:absolute;left:.55in;top:.35in}
+    .to{position:absolute;left:2.6in;top:1.7in;font-size:12pt;line-height:1.35}
     @media screen{body{background:#ccc}.env{background:#fff;margin:12px auto;box-shadow:0 1px 4px rgba(0,0,0,.3)}}
     </style></head><body>${gifts.map(g => `<div class="env"><div class="ret">${lines(returnFor(g.loc))}</div><div class="to">${lines(mailTo(g.org))}</div></div>`).join("")}</body></html>`;
   const fr = document.createElement("iframe");
