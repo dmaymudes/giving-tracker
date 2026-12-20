@@ -5,7 +5,7 @@ A static page that reads and writes a private Google Sheet. The repository holds
 ## Screens
 
 - **Decide**: proposed gifts for the year, with last year's total; approve, defer, or decline.
-- **Execute**: approved gifts not yet sent, grouped by vehicle; mark sent, then confirm.
+- **Execute**: approved gifts not yet sent, grouped by vehicle; mark sent, then confirm. Vehicles that pay by check get an **Envelope** button on each gift and a **Print check envelopes** button for every gift whose method is Check; they print 6.5" x 4" envelopes addressed from the organization's address fields.
 - **Budget**: totals by location, vehicle, and who directs, against the soft targets; the giving pyramid.
 - **History**: gifts by organization and year; click an organization for its full history.
 
@@ -40,3 +40,7 @@ Sheets made this way carry two extra lists on the Config tab, "Vehicle methods" 
 "Switchable vehicles"; a sheet without them uses the `methods` and `switchable` settings in `config.js`. Soft targets for
 a location are rows named `<Location>, maximum share of total`, `<Location>, minimum share of total`,
 `<Location>, maximum number of gifts` and `<Location>, maximum gifts of $2,500 or less`.
+
+Envelope return addresses come from an optional "Return addresses" column on the Config tab (anywhere in row 1), one cell per
+location: `Cape Cod: Name | Street | City ST ZIP`. A line for `Other` covers every location without its own. They live in the
+sheet so that home addresses stay out of this public repository.
