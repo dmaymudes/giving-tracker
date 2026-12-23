@@ -23,29 +23,61 @@ const S = { token: null, gifts: [], orgs: {}, orgList: [], lists: {}, targets: {
 /* ---------- messages ---------- */
 function say(text, err) { $("#msg").innerHTML = text ? `<div class="${err ? "err" : ""}">${esc(text)}</div>` : ""; }
 
-/* ---------- auth ---------- */
-let tokenClient;
-function signIn() {
-  if (DEMO) return start();
-  if (!window.google || !google.accounts) return say("Google sign-in has not loaded yet. Try again in a moment.", true);
+/* ---------- auth ----------
+   Google gives a browser-only page an access token that lasts an hour. To keep that from meaning "sign in again every
+   hour", the page (1) keeps the token where every tab can use it, (2) remembers which Google account was used so
+   Google can skip its account chooser, and (3) asks for a fresh token by itself when one is needed: Google's window
+   opens and closes without a click as long as the person is still signed in to Google and has approved the tracker. */
+let tokenClient, tokWait = null;
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }, del: k => { try { localStorage.removeItem(k); } catch (e) {} } };
+function keepToken(r) {
+  S.token = r.access_token; S.tokExp = Date.now() + (r.expires_in - 60) * 1000;
+  store.set("gt_tok", JSON.stringify({ t: S.token, x: S.tokExp })); store.set("gt_was", "1");
+  rememberAccount();
+}
+function restoreToken() { // a token this tab or another tab got within the last hour
+  try { const o = JSON.parse(store.get("gt_tok") || "null"); if (o && o.x > Date.now()) { S.token = o.t; S.tokExp = o.x; return true; } } catch (e) {}
+  S.token = null; return false;
+}
+const tokenFresh = margin => !!S.token && S.tokExp - (margin || 0) > Date.now();
+function requestToken() { // one Google request at a time; everyone waiting gets the same answer
+  if (tokWait) return tokWait.p;
+  if (!window.google || !google.accounts) return Promise.reject(new Error("Google sign-in has not loaded yet. Try again in a moment."));
+  const done = (err, tok) => { const w = tokWait; tokWait = null; if (w) err ? w.rej(err) : w.res(tok); };
   tokenClient = tokenClient || google.accounts.oauth2.initTokenClient({
     client_id: CFG.clientId, scope: CFG.scope,
-    callback: r => {
-      if (r.error) return say("Sign-in failed: " + r.error, true);
-      S.token = r.access_token;
-      try { sessionStorage.setItem("gt_tok", JSON.stringify({ t: r.access_token, x: Date.now() + (r.expires_in - 60) * 1000 })); } catch (e) {}
-      start();
-    }
+    callback: r => { if (r.error) { store.del("gt_hint"); return done(new Error("Sign-in failed: " + r.error)); } keepToken(r); done(null, S.token); },
+    error_callback: e => { const blocked = !e || e.type !== "popup_closed";
+      done(Object.assign(new Error(blocked ? "The browser blocked Google's sign-in window. Click again, or allow pop-ups for this page." : "The Google sign-in window was closed before it finished."), { blocked })); }
   });
-  tokenClient.requestAccessToken({ prompt: "" });
+  tokWait = {}; tokWait.p = new Promise((res, rej) => { tokWait.res = res; tokWait.rej = rej; });
+  const p = tokWait.p, hint = store.get("gt_hint");
+  tokenClient.requestAccessToken(hint ? { prompt: "", login_hint: hint } : { prompt: "" });
+  return p;
 }
-function restoreToken() {
-  try { const o = JSON.parse(sessionStorage.getItem("gt_tok") || "null"); if (o && o.x > Date.now()) { S.token = o.t; return true; } } catch (e) {}
-  return false;
+async function rememberAccount() { // the email lets Google skip the account chooser next time; needs the Drive API enabled, harmless if it isn't
+  if (store.get("gt_hint") || +store.get("gt_hint_tried") > Date.now() - 864e5) return;
+  store.set("gt_hint_tried", String(Date.now()));
+  try { const r = await fetch("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)", { headers: { Authorization: "Bearer " + S.token } });
+    if (r.ok) { const e = ((await r.json()).user || {}).emailAddress; if (e) store.set("gt_hint", e); } } catch (e) {}
 }
-async function api(path, opts) {
+function signIn() {
+  if (DEMO) return start();
+  say(""); return requestToken().then(start, e => say(e.message, true));
+}
+/* Renew when the person does something and the token has run out or is about to. Starting from a click or key press
+   means the browser allows Google's window without any pop-up setting. */
+function renewSoon() { if (!DEMO && store.get("gt_was") && S.gifts.length && !tokenFresh(5 * 60000) && !restoreTokenFresh()) requestToken().catch(() => {}); }
+function restoreTokenFresh() { return restoreToken() && tokenFresh(5 * 60000); }
+document.addEventListener("pointerdown", renewSoon, true); document.addEventListener("keydown", renewSoon, true);
+async function api(path, opts, retried) {
+  if (!tokenFresh() && !restoreToken()) await requestToken();
   const r = await fetch(API + path, Object.assign({}, opts, { headers: { Authorization: "Bearer " + S.token, "Content-Type": "application/json" } }));
-  if (r.status === 401) { S.token = null; try { sessionStorage.removeItem("gt_tok"); } catch (e) {} throw new Error("Your sign-in expired. Reload the page and sign in again."); }
+  if (r.status === 401) {
+    S.token = null; store.del("gt_tok");
+    if (retried) throw new Error("Your sign-in expired. Reload the page and sign in again.");
+    await requestToken(); return api(path, opts, true);
+  }
   if (r.status === 403 || r.status === 404) { const e = new Error("This Google account can't do that on the sheet. View-only access can read but not change it."); e.status = r.status; throw e; }
   if (!r.ok) throw new Error("Sheets request failed (" + r.status + "): " + (await r.text()).slice(0, 200));
   return r.json();
@@ -188,7 +220,7 @@ async function addOrg(o) { // o = {Organization, Location, Category, "Directed b
   }
   S.orgs[o["Organization"]] = Object.assign({}, o); S.orgList.push(o["Organization"]); S.orgList.sort((a, b) => a.localeCompare(b, "en", { sensitivity: "base" }));
 }
-async function act(fn) { try { say("Saving…"); await fn(); say(""); render(); } catch (e) { say(e.message, true); } }
+async function act(fn) { try { say("Saving…"); await fn(); await new Promise(r => setTimeout(r, 0)); /* let a Tab finish moving the cursor first */ say(""); render(); } catch (e) { say(e.message, true); } }
 async function addGift(org, amount, vehicle, paid, extra) { // extra = {year, pledge, notes}
   const year = (extra && extra.year) || S.year, pledge = (extra && extra.pledge) || "", note = (extra && extra.notes) || ""; // paid = {method, ref, date} records a payment already made
   const maxId = S.gifts.reduce((m, g) => Math.max(m, parseInt(g.id.replace(/\D/g, ""), 10) || 0), 0);
@@ -448,34 +480,38 @@ function viewCharts() {
   const G = S.gifts.filter(passes), YG = G.filter(g => g.year === S.year), filtered = Object.values(S.filters).some(Boolean);
   const incP = S.chartProposed !== false; // proposals are drawn in a lighter shade of the same colour, or left out entirely
   const live = YG.filter(g => g.loc !== "Overhead" && (g.decision === "Approved" || (incP && isProp(g))));
+  // the screen can measure dollars or the number of gifts; every chart below follows the choice
+  const cnt = S.chartMeasure === "n", val = g => (cnt ? 1 : pipeline(g)), amt = g => (cnt ? 1 : g.amount), fmt = v => (cnt ? String(v) : money(v)), gifts = n => n + (n === 1 ? " gift" : " gifts");
+  const stepFor = top => (cnt ? [1, 2, 5, 10, 20, 25, 50, 100, 200].find(st => top / st <= 6) || 500 : top > 400000 ? 100000 : top > 150000 ? 50000 : 25000), axis = v => (cnt ? v : v ? "$" + v / 1000 + "K" : "0");
+  const tv = live.reduce((s, g) => s + val(g), 0);
   const total = live.reduce((s, g) => s + pipeline(g), 0), totalP = live.filter(g => isProp(g)).reduce((s, g) => s + pipeline(g), 0);
   const tip = t => ` data-tip="${esc(t)}"`;
   const breakdown = (title, field) => {
-    const m = {}; live.forEach(g => { const k = g[field] || "(none)"; (m[k] = m[k] || { v: 0, n: 0, p: 0 }); m[k].v += pipeline(g); m[k].n++; if (isProp(g)) m[k].p += pipeline(g); });
-    const keys = Object.keys(m).filter(k => m[k].v > 0).sort((a, b) => m[b].v - m[a].v), max = Math.max(1, ...keys.map(k => m[k].v));
-    return `<div class="card"><h2>${title}</h2><div class="hb">` + keys.map(k => `<div class="hbrow"${tip(`${k}: ${money(m[k].v)}, ${pct(total ? m[k].v / total : 0)} of giving, ${m[k].n} gifts` + (m[k].p ? ` (${m[k].v - m[k].p ? money(m[k].v - m[k].p) : "$0"} approved, ${money(m[k].p)} proposed)` : ""))}>
-      <span class="hbl">${esc(k)}</span><span class="hbt">${m[k].v - m[k].p > 0 ? `<i style="width:${(100 * (m[k].v - m[k].p) / max).toFixed(1)}%"></i>` : ""}${m[k].p > 0 ? `<i class="p" style="width:${(100 * m[k].p / max).toFixed(1)}%"></i>` : ""}</span><span class="hbv">${money(m[k].v)}</span><span class="hbp">${pct(total ? m[k].v / total : 0)}</span></div>`).join("") + (field === "cat" ? overheadRow(max) : "") + `</div></div>`;
+    const m = {}; live.forEach(g => { const k = g[field] || "(none)"; (m[k] = m[k] || { v: 0, n: 0, p: 0, d: 0, dp: 0 }); m[k].v += val(g); m[k].d += pipeline(g); m[k].n++; if (isProp(g)) { m[k].p += val(g); m[k].dp += pipeline(g); } });
+    const keys = Object.keys(m).filter(k => m[k].v > 0).sort((a, b) => m[b].v - m[a].v || m[b].d - m[a].d), max = Math.max(1, ...keys.map(k => m[k].v));
+    return `<div class="card"><h2>${title}</h2><div class="hb">` + keys.map(k => `<div class="hbrow"${tip(`${k}: ${money(m[k].d)} in ${gifts(m[k].n)}, ${pct(total ? m[k].d / total : 0)} of the dollars and ${pct(live.length ? m[k].n / live.length : 0)} of the gifts` + (m[k].dp ? ` (${m[k].d - m[k].dp ? money(m[k].d - m[k].dp) : "$0"} approved, ${money(m[k].dp)} proposed)` : ""))}>
+      <span class="hbl">${esc(k)}</span><span class="hbt">${m[k].v - m[k].p > 0 ? `<i style="width:${(100 * (m[k].v - m[k].p) / max).toFixed(1)}%"></i>` : ""}${m[k].p > 0 ? `<i class="p" style="width:${(100 * m[k].p / max).toFixed(1)}%"></i>` : ""}</span><span class="hbv">${cnt ? gifts(m[k].n) : money(m[k].d)}</span><span class="hbp">${pct(tv ? m[k].v / tv : 0)}</span><span class="hbo">${cnt ? money(m[k].d) : gifts(m[k].n)}</span></div>`).join("") + (field === "cat" ? overheadRow(max) : "") + `</div></div>`;
   };
   // overhead is not giving, so it sits below the categories in grey, measured against giving
   const ohRows = YG.filter(g => g.loc === "Overhead" && (g.decision === "Approved" || (incP && isProp(g)))), oh = ohRows.reduce((s, g) => s + pipeline(g), 0);
   const overheadRow = max => (oh > 0 ? `<div class="hbrow oh"${tip(`Overhead: ${money(oh)} in ${ohRows.length} payments, equal to ${pct(total ? oh / total : 0)} of giving. Not counted in the giving total.`)}>
-      <span class="hbl">Overhead (not giving)</span><span class="hbt"><i style="width:${Math.min(100, 100 * oh / max).toFixed(1)}%"></i></span><span class="hbv">${money(oh)}</span><span class="hbp">${pct(total ? oh / total : 0)}</span></div>` : "");
+      <span class="hbl">Overhead (not giving)</span><span class="hbt"><i style="width:${Math.min(100, 100 * (cnt ? ohRows.length : oh) / max).toFixed(1)}%"></i></span><span class="hbv">${cnt ? ohRows.length + " paid" : money(oh)}</span><span class="hbp">${cnt ? "" : pct(total ? oh / total : 0)}</span><span class="hbo">${cnt ? money(oh) : ohRows.length + " paid"}</span></div>` : "");
   const years = shownYears([...new Set(G.map(g => g.year))].sort());
   const counts = g => g.loc !== "Overhead" && (g.decision === "Approved" || (incP && g.year >= new Date().getFullYear() && isProp(g)));
   // stacked columns by year; colour follows the entity (its position in keys), never its rank
   const stacked = (keys, field, label) => {
-    const part = (y, k, prop) => G.filter(g => g.year === y && counts(g) && (isProp(g)) === prop && (k === "Other" && !keys.includes(g[field]) || g[field] === k)).reduce((s, g) => s + pipeline(g), 0);
-    const val = (y, k) => part(y, k, false) + part(y, k, true);
-    const tot = years.map(y => keys.reduce((s, k) => s + val(y, k), 0)), top = Math.max(1, ...tot), step = top > 400000 ? 100000 : top > 150000 ? 50000 : 25000, ymax = Math.ceil(top / step) * step;
+    const part = (y, k, prop) => G.filter(g => g.year === y && counts(g) && (isProp(g)) === prop && (k === "Other" && !keys.includes(g[field]) || g[field] === k)).reduce((s, g) => s + val(g), 0);
+    const both = (y, k) => part(y, k, false) + part(y, k, true);
+    const tot = years.map(y => keys.reduce((s, k) => s + both(y, k), 0)), top = Math.max(1, ...tot), step = stepFor(top), ymax = Math.ceil(top / step) * step;
     const W = 760, H = 300, L = 56, B = 26, T = 18, pw = W - L - 10, ph = H - B - T, bw = Math.min(64, pw / years.length * 0.6);
     const col = (k, j) => (k === "Other" ? "#98a2b3" : SERIES[j % SERIES.length]);
     let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">`;
-    for (let v = 0; v <= ymax; v += step) { const y = T + ph - ph * v / ymax; svg += `<line x1="${L}" x2="${W - 10}" y1="${y}" y2="${y}" stroke="#e6e9ef"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="ax">${v ? "$" + v / 1000 + "K" : "0"}</text>`; }
+    for (let v = 0; v <= ymax; v += step) { const y = T + ph - ph * v / ymax; svg += `<line x1="${L}" x2="${W - 10}" y1="${y}" y2="${y}" stroke="#e6e9ef"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="ax">${axis(v)}</text>`; }
     years.forEach((y, i) => {
       const cx = L + pw * (i + 0.5) / years.length; let base = 0;
       keys.forEach((k, j) => [false, true].forEach(prop => { const v = part(y, k, prop); if (!v) return; const h = ph * v / ymax, y0 = T + ph - ph * base / ymax - h;
-        svg += `<rect x="${cx - bw / 2}" y="${y0 + 1}" width="${bw}" height="${Math.max(0, h - 2)}" rx="2" fill="${col(k, j)}"${prop ? ` fill-opacity="0.4"` : ""}${tip(`${y} ${k}: ${money(v)} ${prop ? "proposed" : "approved"}, ${pct(v / tot[i])} of the year`)}/>`; base += v; }));
-      svg += `<text x="${cx}" y="${T + ph - ph * tot[i] / ymax - 5}" text-anchor="middle" class="ax b">${money(tot[i])}</text><text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${y}${y >= new Date().getFullYear() ? " plan" : ""}</text>`;
+        svg += `<rect x="${cx - bw / 2}" y="${y0 + 1}" width="${bw}" height="${Math.max(0, h - 2)}" rx="2" fill="${col(k, j)}"${prop ? ` fill-opacity="0.4"` : ""}${tip(`${y} ${k}: ${cnt ? gifts(v) : money(v)} ${prop ? "proposed" : "approved"}, ${pct(v / tot[i])} of the year`)}/>`; base += v; }));
+      svg += `<text x="${cx}" y="${T + ph - ph * tot[i] / ymax - 5}" text-anchor="middle" class="ax b">${fmt(tot[i])}</text><text x="${cx}" y="${H - 8}" text-anchor="middle" class="ax">${y}${y >= new Date().getFullYear() ? " plan" : ""}</text>`;
     });
     return `<div class="legend">${keys.map((k, j) => `<span><i style="background:${col(k, j)}"></i>${esc(k)}</span>`).join("")}${incP ? `<span class="lg-note"><i style="background:#667085;opacity:.4"></i>lighter shade = proposed, not yet approved</span>` : ""}</div>${svg}</svg>`;
   };
@@ -495,41 +531,41 @@ function viewCharts() {
     (moved.length ? `<div class="hb dv">${moved.map(x => `<div class="dvrow"${tip(`${x.o}: ${money(x.p)} in ${S.year - 1}, ${money(x.c)} in ${S.year} (${kind(x).toLowerCase()})`)}><span class="hbl">${orgLink(x.o)}</span>
       <span class="dvt"><i class="${x.d > 0 ? "up" : "dn"}" style="width:${(50 * Math.abs(x.d) / dmax).toFixed(1)}%"></i></span><span class="hbv">${x.d > 0 ? "+" : "−"}${money(Math.abs(x.d))}</span><span class="hbp">${kind(x)}</span></div>`).join("")}</div>` : `<div class="empty">No organization's amount differs from ${S.year - 1}.</div>`);
   // cumulative sent by month, this year against last year and the target
-  const cum = y => { const m = Array(12).fill(0); G.filter(g => g.year === y && g.decision === "Approved" && g.loc !== "Overhead" && isSent(g) && /^\d{4}-\d{2}/.test(g.date)).forEach(g => (m[+g.date.slice(5, 7) - 1] += g.amount)); let t = 0; return m.map(v => (t += v)); };
-  const cy = cum(S.year), py = cum(S.year - 1), target = filtered ? 0 : S.targets["Total giving, excluding overhead ($)"] || 0, apprTot = live.filter(g => g.decision === "Approved").reduce((s, g) => s + g.amount, 0);
+  const cum = y => { const m = Array(12).fill(0); G.filter(g => g.year === y && g.decision === "Approved" && g.loc !== "Overhead" && isSent(g) && /^\d{4}-\d{2}/.test(g.date)).forEach(g => (m[+g.date.slice(5, 7) - 1] += amt(g))); let t = 0; return m.map(v => (t += v)); };
+  const cy = cum(S.year), py = cum(S.year - 1), target = filtered || cnt ? 0 : S.targets["Total giving, excluding overhead ($)"] || 0, apprTot = live.filter(g => g.decision === "Approved").reduce((s, g) => s + amt(g), 0);
   const nowM = S.year < new Date().getFullYear() ? 11 : S.year > new Date().getFullYear() ? -1 : new Date().getMonth();
   const progress = (() => {
-    const W = 760, H = 280, L = 56, R = 120, B = 26, T = 14, pw = W - L - R, ph = H - B - T, top = Math.max(1, target, apprTot, cy[11], py[11]), step = top > 400000 ? 100000 : top > 150000 ? 50000 : 25000, ymax = Math.ceil(top / step) * step;
+    const W = 760, H = 280, L = 56, R = 120, B = 26, T = 14, pw = W - L - R, ph = H - B - T, top = Math.max(1, target, apprTot, cy[11], py[11]), step = stepFor(top), ymax = Math.ceil(top / step) * step;
     const X = i => L + pw * i / 11, Y = v => T + ph - ph * v / ymax;
-    let g = `<div class="legend"><span><i style="background:#2a78d6"></i>${S.year}</span><span><i style="background:#98a2b3"></i>${S.year - 1}</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative giving sent by month">`;
-    for (let v = 0; v <= ymax; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e6e9ef"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" class="ax">${v ? "$" + v / 1000 + "K" : "0"}</text>`;
+    let g = `<div class="legend"><span><i style="background:#2a78d6"></i>${S.year}</span><span><i style="background:#98a2b3"></i>${S.year - 1}</span></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cumulative ${cnt ? "number of gifts" : "giving"} sent by month">`;
+    for (let v = 0; v <= ymax; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e6e9ef"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end" class="ax">${axis(v)}</text>`;
     MN.forEach((m, i) => (g += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" class="ax">${m}</text>`));
-    const ref = (v, label, dash) => (v ? `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#667085" stroke-width="1.5" stroke-dasharray="${dash}"/><text x="${W - R + 6}" y="${Y(v) + 4}" class="ax b">${label} ${money(v)}</text>` : "");
+    const ref = (v, label, dash) => (v ? `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#667085" stroke-width="1.5" stroke-dasharray="${dash}"/><text x="${W - R + 6}" y="${Y(v) + 4}" class="ax b">${label} ${fmt(v)}</text>` : "");
     g += ref(target, "Target", "6 4");
     if (apprTot) g += ref(apprTot, "Approved", "2 3").replace(`y="${Y(apprTot) + 4}" class="ax b"`, `y="${Y(apprTot) + 4 + (target && Math.abs(Y(apprTot) - Y(target)) < 14 ? (apprTot > target ? -14 : 14) : 0)}" class="ax b"`);
     const line = (arr, n, color, name, yr) => { if (n < 0) return ""; const pts = arr.slice(0, n + 1);
       return `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${pts.map((v, i) => X(i) + "," + Y(v)).join(" ")}"/>` +
-        pts.map((v, i) => `<circle cx="${X(i)}" cy="${Y(v)}" r="9" fill="transparent"${tip(`${MN[i]} ${yr}: ${money(v)} sent so far`)}/><circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="${color}" stroke="#fff" stroke-width="1.5" pointer-events="none"/>`).join("") +
+        pts.map((v, i) => `<circle cx="${X(i)}" cy="${Y(v)}" r="9" fill="transparent"${tip(`${MN[i]} ${yr}: ${cnt ? gifts(v) : money(v)} sent so far`)}/><circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="${color}" stroke="#fff" stroke-width="1.5" pointer-events="none"/>`).join("") +
         ""; };
     return g + line(py, 11, "#98a2b3", String(S.year - 1), S.year - 1) + line(cy, nowM, "#2a78d6", String(S.year), S.year) + `</svg>`;
   })();
   // largest recipients over all years in the sheet
-  const allTot = {}; G.filter(g => g.decision === "Approved" && g.loc !== "Overhead").forEach(g => (allTot[g.org] = (allTot[g.org] || 0) + g.amount));
-  const grand = Object.values(allTot).reduce((s, v) => s + v, 0), top15 = Object.keys(allTot).sort((a, b) => allTot[b] - allTot[a]).slice(0, 15), tmax = Math.max(1, ...top15.map(o => allTot[o]));
-  const largest = `<div class="hb wide">${top15.map(o => `<div class="hbrow"${tip(`${o}: ${money(allTot[o])} over ${years[0]} to ${years[years.length - 1]}, ${pct(allTot[o] / grand)} of all giving`)}><span class="hbl">${orgLink(o)}</span><span class="hbt"><i style="width:${(100 * allTot[o] / tmax).toFixed(1)}%"></i></span><span class="hbv">${money(allTot[o])}</span><span class="hbp">${pct(allTot[o] / grand)}</span></div>`).join("")}</div>`;
+  const allTot = {}, allD = {}, allN = {}; G.filter(g => g.decision === "Approved" && g.loc !== "Overhead").forEach(g => { allTot[g.org] = (allTot[g.org] || 0) + amt(g); allD[g.org] = (allD[g.org] || 0) + g.amount; allN[g.org] = (allN[g.org] || 0) + 1; });
+  const grand = Object.values(allTot).reduce((s, v) => s + v, 0), top15 = Object.keys(allTot).sort((a, b) => allTot[b] - allTot[a] || allD[b] - allD[a]).slice(0, 15), tmax = Math.max(1, ...top15.map(o => allTot[o]));
+  const largest = `<div class="hb wide">${top15.map(o => `<div class="hbrow"${tip(`${o}: ${money(allD[o])} in ${gifts(allN[o])} over ${years[0]} to ${years[years.length - 1]}, ${pct(allTot[o] / grand)} of all ${cnt ? "gifts" : "giving"}`)}><span class="hbl">${orgLink(o)}</span><span class="hbt"><i style="width:${(100 * allTot[o] / tmax).toFixed(1)}%"></i></span><span class="hbv">${cnt ? gifts(allN[o]) : money(allD[o])}</span><span class="hbp">${pct(allTot[o] / grand)}</span><span class="hbo">${cnt ? money(allD[o]) : gifts(allN[o])}</span></div>`).join("")}</div>`;
   // when the money goes out, for the selected year
   const sentM = Array(12).fill(0), cntM = Array(12).fill(0);
   YG.filter(g => g.decision === "Approved" && g.loc !== "Overhead" && /^\d{4}-\d{2}/.test(g.date)).forEach(g => { const m = +g.date.slice(5, 7) - 1; sentM[m] += g.amount; cntM[m]++; });
-  const mmax = Math.max(1, ...sentM);
-  const months = `<div class="cols">${sentM.map((v, i) => `<div class="col"${tip(`${MN[i]} ${S.year}: ${money(v)} in ${cntM[i]} gifts`)}><b>${v ? "$" + Math.round(v / 1000) + "K" : ""}</b><i style="height:${(100 * v / mmax).toFixed(1)}%"></i><span>${MN[i]}</span></div>`).join("")}</div>`;
-  return filterBar(`<label><input type="checkbox" id="chartprop"${incP ? " checked" : ""}> Include proposed gifts</label>`) + `<div class="bar"><span>${S.year}: <b>${money(total)}</b> ${incP ? "approved or proposed" : "approved"} across ${live.length} gifts, excluding overhead${incP && totalP ? ` (${money(total - totalP)} approved, ${money(totalP)} proposed)` : ""}${filtered ? ", for the filters chosen. The overall target line is hidden while a filter is on" : ""}.</span>${incP ? `<span class="lg-note"><i class="sw"></i>solid = approved <i class="sw p"></i>lighter = proposed</span>` : ""}</div>
+  const barM = cnt ? cntM : sentM, mmax = Math.max(1, ...barM);
+  const months = `<div class="cols">${sentM.map((v, i) => `<div class="col"${tip(`${MN[i]} ${S.year}: ${money(v)} in ${cntM[i]} gifts`)}><b>${cnt ? cntM[i] || "" : v ? "$" + Math.round(v / 1000) + "K" : ""}</b><i style="height:${(100 * barM[i] / mmax).toFixed(1)}%"></i><span>${MN[i]}</span></div>`).join("")}</div>`;
+  return filterBar(`<label>Measure <select id="chartmeasure"><option value="$">Dollars</option><option value="n"${cnt ? " selected" : ""}>Number of gifts</option></select></label><label><input type="checkbox" id="chartprop"${incP ? " checked" : ""}> Include proposed gifts</label>`) + `<div class="bar"><span>${S.year}: <b>${money(total)}</b> ${incP ? "approved or proposed" : "approved"} across ${live.length} gifts, excluding overhead${incP && totalP ? ` (${money(total - totalP)} approved, ${money(totalP)} proposed)` : ""}${filtered ? ", for the filters chosen. The overall target line is hidden while a filter is on" : ""}.</span>${incP ? `<span class="lg-note"><i class="sw"></i>solid = approved <i class="sw p"></i>lighter = proposed</span>` : ""}</div>
     <div class="grid2">${breakdown("By category", "cat")}${breakdown("By location", "loc")}${breakdown("By vehicle", "vehicle")}${breakdown("By who directs", "who")}</div>
     <div class="card"><h2>Changes against ${S.year - 1} <small>by organization${incP ? ", approved + proposed" : ", approved only"}</small></h2>${changes}</div>
-    <div class="card"><h2>Progress through ${S.year} <small>cumulative dollars sent, by date sent</small></h2>${progress}</div>
-    <div class="card"><h2>Giving by year and location <small>${incP ? `approved gifts; years marked "plan" also count proposals` : "approved gifts only"}</small></h2>${stacked(locs, "loc", "Giving by year and location")}</div>
-    <div class="card"><h2>Giving by year and category <small>the seven largest categories, with the rest as Other</small></h2>${stacked(cats, "cat", "Giving by year and category")}</div>
+    <div class="card"><h2>Progress through ${S.year} <small>cumulative ${cnt ? "number of gifts" : "dollars"} sent, by date sent</small></h2>${progress}</div>
+    <div class="card"><h2>${cnt ? "Gifts" : "Giving"} by year and location <small>${incP ? `approved gifts; years marked "plan" also count proposals` : "approved gifts only"}</small></h2>${stacked(locs, "loc", "Giving by year and location")}</div>
+    <div class="card"><h2>${cnt ? "Gifts" : "Giving"} by year and category <small>the seven largest categories, with the rest as Other</small></h2>${stacked(cats, "cat", "Giving by year and category")}</div>
     <div class="card"><h2>When gifts were sent in ${S.year} <small>by date sent</small></h2>${months}</div>
-    <div class="card"><h2>Largest recipients, ${years[0]} to ${years[years.length - 1]} <small>approved gifts, share of all giving</small></h2>${largest}</div>`;
+    <div class="card"><h2>Largest recipients, ${years[0]} to ${years[years.length - 1]} <small>approved gifts, ${cnt ? "by number of gifts" : "share of all giving"}</small></h2>${largest}</div>`;
 }
 const SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"];
 const MN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -553,10 +589,34 @@ function render() {
   const ys = [...new Set(S.gifts.map(g => g.year))].sort((x, y) => y - x), ysel = $("#year"); // keep the year list current when a pledge adds future years
   if (ysel && ys.length && ysel.options.length !== ys.length) ysel.innerHTML = ys.map(y => `<option${y === S.year ? " selected" : ""}>${y}</option>`).join("");
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === view));
-  const m = $("#main");
+  const m = $("#main"), keep = focusKeep();
   if (view === "#org") m.innerHTML = viewOrg(decodeURIComponent(hash.slice(5)));
   else m.innerHTML = ({ "#decide": viewDecide, "#execute": viewExecute, "#budget": viewBudget, "#charts": viewCharts, "#pledges": viewPledges, "#history": viewHistory }[view] || viewDecide)();
-  applySorts();
+  applySorts(); focusRestore(keep);
+}
+/* A save redraws the screen. Without this the field being typed in would lose the cursor (and anything typed while the
+   save was under way), so tabbing from City to State to ZIP would not work. */
+function focusKeep() {
+  const el = document.activeElement, m = $("#main");
+  if (!el || !m || !m.contains(el) || !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) return null;
+  const q = v => '"' + String(v).replace(/["\\]/g, "\\$&") + '"';
+  let sel = el.id ? "[id=" + q(el.id) + "]" : el.tagName.toLowerCase() + ["of", "a", "x", "o", "f"].filter(k => el.dataset[k] != null).map(k => "[data-" + k + "=" + q(el.dataset[k]) + "]").join("");
+  if (!el.id && sel === el.tagName.toLowerCase()) return null;
+  const row = el.closest("tr[data-id],tr[data-cons]");
+  if (row) sel = "tr[data-" + (row.dataset.id != null ? "id" : "cons") + "=" + q(row.dataset.id != null ? row.dataset.id : row.dataset.cons) + "] " + sel;
+  let a = null, b = null; try { a = el.selectionStart; b = el.selectionEnd; } catch (e) {}
+  return { sel, value: el.value, a, b, text: el.tagName !== "BUTTON" };
+}
+function focusRestore(k) {
+  if (!k) return; let n; try { n = $("#main").querySelector(k.sel); } catch (e) { return; }
+  if (!n) return;
+  if (k.text && n.value !== k.value) { // typed while the save was running: put it back, and make sure leaving the field still saves it
+    n.value = k.value; let changed = false;
+    n.addEventListener("change", () => (changed = true), { once: true });
+    n.addEventListener("blur", () => { if (!changed) n.dispatchEvent(new Event("change", { bubbles: true })); }, { once: true });
+  }
+  n.focus({ preventScroll: true });
+  if (k.a != null) try { n.setSelectionRange(k.a, k.b); } catch (e) {}
 }
 /* ---------- click a column header to sort; the choice is kept per screen and table ---------- */
 S.sort = {};
@@ -661,6 +721,7 @@ document.addEventListener("change", e => {
   if (t.id === "payveh") { $("#paymeth").innerHTML = methodOpts(t.value, "", true); return; }
   if (t.id === "histprop") { S.histProposed = t.checked; return render(); }
   if (t.id === "chartprop") { S.chartProposed = t.checked; return render(); }
+  if (t.id === "chartmeasure") { S.chartMeasure = t.value; return render(); }
   if (t.dataset.f) { S.filters[t.dataset.f] = t.value; return render(); }
   if (t.id === "orgnote") return act(() => saveOrgNote(t.dataset.orgname, t.value.trim()));
   if (t.dataset.of) { const name = t.closest(".orgform").dataset.orgname, hd = t.dataset.of, val = t.value.trim();
@@ -676,7 +737,12 @@ document.addEventListener("change", e => {
   if (t.dataset.a === "notes") act(() => saveGifts([{ gift: g, fields: { notes: t.value.trim() } }]));
 });
 window.addEventListener("hashchange", render);
-window.addEventListener("load", () => { if (DEMO || restoreToken()) start(); });
+window.addEventListener("load", () => {
+  if (DEMO || restoreToken()) return start();
+  // Signed in here before: try to get a token without a click. Browsers allow that only if pop-ups are allowed for this
+  // page; otherwise the "Sign in with Google" button is still there.
+  if (store.get("gt_was")) requestToken().then(start, () => {});
+});
 // Footer stamp: when the live copy of this file was published, read from the server's Last-Modified header, so it changes with every deploy
 fetch("app.js", { method: "HEAD", cache: "no-store" }).then(r => {
   const d = new Date(r.headers.get("Last-Modified") || ""); if (isNaN(d)) return;
@@ -704,20 +770,7 @@ function ownDialog() {
     <p class="small">A blank sheet has the headings and starter lists (locations, vehicles, categories) for you to change on its Config tab. The demo version is a copy to experiment with.</p><div id="ownmsg" role="status"></div>`;
   d.showModal();
 }
-function getToken() {
-  return new Promise((resolve, reject) => {
-    if (S.token) return resolve(S.token);
-    if (!window.google || !google.accounts) return reject(new Error("Google sign-in has not loaded yet. Try again in a moment."));
-    google.accounts.oauth2.initTokenClient({ client_id: CFG.clientId, scope: CFG.scope,
-      error_callback: e => reject(new Error(e && e.type === "popup_closed" ? "The Google sign-in window was closed." : "Google sign-in could not open. Allow pop-ups for this page and try again.")),
-      callback: r => {
-        if (r.error) return reject(new Error("Sign-in failed: " + r.error));
-        S.token = r.access_token;
-        try { sessionStorage.setItem("gt_tok", JSON.stringify({ t: r.access_token, x: Date.now() + (r.expires_in - 60) * 1000 })); } catch (e) {}
-        resolve(S.token);
-      } }).requestAccessToken({ prompt: "" });
-  });
-}
+const getToken = () => (tokenFresh() || restoreToken() ? Promise.resolve(S.token) : requestToken());
 async function createSheet(withDemo) {
   const token = await getToken();
   const post = async (url, body) => {
