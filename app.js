@@ -331,20 +331,22 @@ function viewDecide() {
   h += `<div class="bar" style="padding:12px;margin:0;border-top:1px solid var(--line)"><input id="consname" placeholder="Organization to consider" size="30">
     <select id="consloc"><option value="">Location</option>${optList("Location")}</select><select id="conscat"><option value="">Category</option>${optList("Category")}</select>
     <select id="conswho"><option value="">Directed by</option>${optList("Directed by")}</select><input id="consnote" class="note" placeholder="Why it is of interest"><button id="addcons" class="primary">Add to the list</button></div></div>`;
-  // organizations given to in earlier years with nothing at all entered for this year: a prompt to reconsider, not a commitment
-  const here = new Set(S.gifts.filter(g => g.year === S.year).map(g => g.org)), past = {};
+  // organizations given to in earlier years with no gift approved or proposed this year (including ones declined this year):
+  // a prompt to reconsider, not a commitment
+  const here = new Set(S.gifts.filter(g => g.year === S.year && (g.decision === "Approved" || isProp(g))).map(g => g.org)), past = {}, declined = {};
+  S.gifts.forEach(g => { if (g.year === S.year && g.decision === "Declined") declined[g.org] = g.notes || ""; });
   S.gifts.forEach(g => { if (g.year >= S.year || g.decision !== "Approved" || !(g.amount > 0) || g.loc === "Overhead" || here.has(g.org)) return;
     const p = (past[g.org] = past[g.org] || { years: {}, veh: {} }); p.years[g.year] = (p.years[g.year] || 0) + g.amount; if (!p.veh[g.year] || g.amount > p.veh[g.year].a) p.veh[g.year] = { a: g.amount, v: g.vehicle }; });
   const allLapsed = Object.keys(past).filter(n => S.orgs[n] && !/^(Considering|Not pursuing)$/.test(S.orgs[n]["Status"] || "") && (!f.loc || S.orgs[n]["Location"] === f.loc) && (!f.who || S.orgs[n]["Directed by"] === f.who) && (!f.q || n.toLowerCase().includes(f.q.toLowerCase())))
     .map(n => { const ys = Object.keys(past[n].years).map(Number), last = Math.max(...ys); return { n, last, amt: past[n].years[last], veh: past[n].veh[last].v, count: ys.length }; });
   const recent = allLapsed.filter(x => x.last >= S.year - 2), lapsed = (S.lapsedAll ? allLapsed : recent).sort((x, y) => y.last - x.last || y.amt - x.amt);
-  h += `<div class="card"><h2>Gave before, not in ${S.year} <small>${recent.length} given to in ${S.year - 2} or ${S.year - 1} with no ${S.year} gift proposed or decided${allLapsed.length > recent.length ? `; ${allLapsed.length - recent.length} more from earlier years` : ""}</small>
+  h += `<div class="card"><h2>Gave before, not in ${S.year} <small>${recent.length} given to in ${S.year - 2} or ${S.year - 1} with no ${S.year} gift approved or proposed${allLapsed.length > recent.length ? `; ${allLapsed.length - recent.length} more from earlier years` : ""}</small>
     ${allLapsed.length > recent.length ? `<label class="h2opt"><input type="checkbox" id="lapsedall"${S.lapsedAll ? " checked" : ""}> Show earlier years too</label>` : ""}</h2>`;
   if (lapsed.length) {
-    h += `<table><tr><th>Organization</th><th>Location</th><th>Directed by</th><th class="n">Last gave</th><th class="n">Amount then</th><th class="n">Years given</th><th class="n">Amount</th><th>Vehicle</th><th></th></tr>` +
-      lapsed.map(x => `<tr data-cons="${esc(x.n)}"><td class="org">${orgLink(x.n)}${orgNote(x.n)}</td><td>${esc(S.orgs[x.n]["Location"])}</td><td>${esc(S.orgs[x.n]["Directed by"])}</td><td class="n">${x.last}</td><td class="n">${money(x.amt)}</td><td class="n">${x.count}</td>
+    h += `<table><tr><th>Organization</th><th>Location</th><th>Directed by</th><th class="n">Last gave</th><th class="n">Amount then</th><th class="n">Years given</th><th>${S.year}</th><th class="n">Amount</th><th>Vehicle</th><th></th></tr>` +
+      lapsed.map(x => `<tr data-cons="${esc(x.n)}"><td class="org">${orgLink(x.n)}${orgNote(x.n)}</td><td>${esc(S.orgs[x.n]["Location"])}</td><td>${esc(S.orgs[x.n]["Directed by"])}</td><td class="n">${x.last}</td><td class="n">${money(x.amt)}</td><td class="n">${x.count}</td><td>${x.n in declined ? `Declined${declined[x.n] ? `<div class="small">${esc(declined[x.n])}</div>` : ""}` : `<span class="small">nothing entered</span>`}</td>
         <td class="n"><input class="amt" data-c="amt" value="${x.amt}" inputmode="decimal"></td><td><select data-c="veh">${vehOpts(x.veh)}</select></td><td><button data-o="propose" class="ok">Propose for ${S.year}</button></td></tr>`).join("") + `</table>`;
-  } else h += `<div class="empty">Every organization given to in ${S.year - 2} or ${S.year - 1} has a ${S.year} gift proposed or decided${f.loc || f.who || f.q ? ", with these filters" : ""}.</div>`;
+  } else h += `<div class="empty">Every organization given to in ${S.year - 2} or ${S.year - 1} has a ${S.year} gift approved or proposed${f.loc || f.who || f.q ? ", with these filters" : ""}.</div>`;
   h += `</div>`;
   return h;
 }
